@@ -5,7 +5,9 @@ export class Erreur extends Error {
 
 export const r2 = (v) => Math.round(v * 100) / 100;
 export const texte = (v) => String(v === undefined || v === null ? "" : v).trim();
-export const alpha = (a, b) => String(a || "").localeCompare(String(b || ""), "fr", { sensitivity: "base" });
+// Comparaison alphabetique : les espaces au debut, a la fin ou en double sont ignores (un nom saisi " ADAM" ou "DUPONT " se classe a sa vraie place).
+const sansEspaces = (v) => String(v || "").replace(/\s+/g, " ").trim();
+export const alpha = (a, b) => sansEspaces(a).localeCompare(sansEspaces(b), "fr", { sensitivity: "base" });
 
 export const PARAMS_DEFAUT = { base: 10, mode_moyenne_generale: "total", note_manquante: "ignorer", ponderation_periodes: 0 };
 

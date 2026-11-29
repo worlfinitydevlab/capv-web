@@ -3,6 +3,8 @@ import { useYear as useYear } from "../YearContext.jsx";
 import { usePontPedagogie } from "../pedagogie/pont.js";
 import { authPourAction, definirUtilisateur } from "../pedagogie/confirmAction.js";
 import { usePermissions } from "../PermissionsContext.jsx";
+import { useSettings } from "../SettingsContext.jsx";
+import { palmaresRempli } from "../pedagogie/palmaresRempli.js";
 
 /* ============================================================
    Saisie des notes : section → classe → salle → contrôle → matière
@@ -153,6 +155,13 @@ const CSS = `
 .sn-nav-el select{background:var(--sn-soft);color:inherit;border:1.5px solid var(--sn-line);border-radius:10px;padding:8px 10px;max-width:240px;font-size:14px}
 .sn-nav-el select option{color:#111;background:#fff}
 .sn-sub{display:block;font-size:11px;color:var(--sn-dim);font-weight:400}
+.sn-warn{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 12px;padding:10px 14px;border-radius:12px;border:1px solid rgba(245,158,11,.55);background:rgba(245,158,11,.12);font-size:13px}
+.sn-warn b{color:#f59e0b}
+.sn-warn.ok{border-color:rgba(34,197,94,.5);background:rgba(34,197,94,.1)}.sn-warn.ok b{color:#22c55e}
+.sn-pm{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(245,158,11,.18);color:#f59e0b;border:1px solid rgba(245,158,11,.5);white-space:nowrap}
+.sn-in.manque{border-color:rgba(245,158,11,.75);background:rgba(245,158,11,.1)}
+.sn-actions{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px}
+.sn-seg:disabled{opacity:.5;cursor:default}
 `;
 
 async function api(url, methode, corps) {
@@ -199,6 +208,7 @@ function themeClair(depart) {
 export default function SaisieNotes() {
   const user = usePontPedagogie();
   const { currentYear } = useYear();
+  const { settings: reglagesEcole } = useSettings();
   const racine = useRef(null);
   const [clair, setClair] = useState(false);
   useEffect(() => { if (racine.current) setClair(themeClair(racine.current.parentElement)); }, []);
@@ -222,6 +232,8 @@ export default function SaisieNotes() {
   const [info, setInfo] = useState("");
   const [indice, setIndice] = useState("");
   const [idxEleve, setIdxEleve] = useState(0);
+  const [filtreIds, setFiltreIds] = useState(null); // vue d'ensemble : null = tous les eleves, sinon seulement ceux qui avaient des notes manquantes
+  const [palmaresEnCours, setPalmaresEnCours] = useState(false);
   const [basculeEnCours, setBasculeEnCours] = useState(false);
   const [ordre, setOrdre] = useState(() => { try { return window.localStorage.getItem("capv_saisie_ordre") === "droite" ? "droite" : "bas"; } catch (e) { return "bas"; } });
   const perm = usePermissions();
@@ -253,7 +265,7 @@ export default function SaisieNotes() {
   const verrou = !!(periode && periode.verrouillee);
 
   useEffect(() => {
-    setGrille(null); setCellules({}); setIdxEleve(0);
+    setGrille(null); setCellules({}); setIdxEleve(0); setFiltreIds(null);
     if (!classeId || !periodeId) return;
     let annule = false;
     setChargement(true);
@@ -385,6 +397,7 @@ export default function SaisieNotes() {
     if (!sessionRef.current && !verrou) setModalDebut(true);
     setDockOuvert(false);
     if (v.type === "eleve") setIdxEleve(0);
+    setFiltreIds(null);
     if (sessionRef.current && !verrou) aFocaliser.current = premiereVide(v, 0);
     setVue(v);
   };
@@ -474,11 +487,46 @@ export default function SaisieNotes() {
   const autres = vue ? matieres.filter((m) => !(matiereCourante && m.id === matiereCourante.id)) : [];
   const editable = !!session && !verrou;
 
+  /* ---------- notes manquantes (simple avertissement : rien n'est bloque) ---------- */
+  // une case est « vide » tant qu'elle n'a ni note ni ABS ; ce qui est en train d'etre tape compte comme rempli
+  const vide = (m, e) => {
+    const c = cellules[cle(m.id, e.id)];
+    if (c && c.texte !== undefined) return String(c.texte).trim() === "";
+    return !rempli(m, e);
+  };
+  const manquantesDe = (e) => matieres.filter((m) => vide(m, e));
+  // pas d'avertissement tant qu'aucune note n'existe dans ce tableau (debut de saisie)
+  const aDesNotes = !!grille && Object.values(grille.notes || {}).some((n) => n && (n.absent || (n.note !== null && n.note !== undefined)));
+  const incompletes = aDesNotes ? eleves.map((e) => ({ e, manque: manquantesDe(e) })).filter((x) => x.manque.length > 0) : [];
+  const nbManquantes = incompletes.reduce((a, x) => a + x.manque.length, 0);
+  const nomCourt = (m) => (m.groupe ? m.groupe + " · " + m.nom_court : m.nom);
+  const listeNoms = (liste, max) => liste.slice(0, max).join(", ") + (liste.length > max ? " et " + (liste.length - max) + " autre" + (liste.length - max > 1 ? "s" : "") : "");
+
+  /* ---------- palmares rempli avec la vue d'ensemble ---------- */
+  const sortirPalmares = async (mode) => {
+    if (!grille || palmaresEnCours) return;
+    setPalmaresEnCours(true); setErreurGlobale("");
+    try {
+      flushTout();
+      await new Promise((r) => setTimeout(r, 700)); // laisse partir les notes tapees a l'instant
+      const salle = classe && classe.rooms.find((r) => String(r.id) === String(salleId));
+      const r = await palmaresRempli({
+        grille: grilleRef.current, base, classe: classe ? classe.nom : "", salle: salle ? salle.nom : null,
+        annee: currentYear ? currentYear.nom || currentYear.name || currentYear.libelle || "" : "", periode: periode ? periode.nom : "",
+        settings: reglagesEcole, mode
+      });
+      if (!r.ok) setErreurGlobale("La fenêtre d'impression a été bloquée : autorise les fenêtres pop-up.");
+      else if (mode === "download") setInfo("Palmarès téléchargé : " + r.nomFichier + ".pdf (format " + r.feuille + "). Tu peux l'imprimer depuis n'importe quel ordinateur.");
+    } catch (e) { setErreurGlobale((e && e.message) || "Impossible de créer le palmarès."); }
+    setPalmaresEnCours(false);
+  };
+
   const champ = (m, e, petit, pos) => {
     const k = cle(m.id, e.id);
     const c = cellules[k] || {};
     const v = valeur(m, e);
-    const cls = "sn-in" + (petit ? " petit" : "") + (c.etat === "err" ? " err" : "") + (v === "ABS" ? " abs" : "") + (c.etat === "ok" ? " ok" : "");
+    const signaler = pos.vue === "matiere" ? compte(m) > 0 : aDesNotes;
+    const cls = "sn-in" + (petit ? " petit" : "") + (c.etat === "err" ? " err" : "") + (v === "ABS" ? " abs" : "") + (c.etat === "ok" ? " ok" : "") + (signaler && c.etat !== "err" && vide(m, e) ? " manque" : "");
     return (
       <input
         className={cls} data-r={pos.r} data-c={pos.c} inputMode="decimal" autoComplete="off" value={v} readOnly={!editable} placeholder="—"
@@ -647,7 +695,7 @@ export default function SaisieNotes() {
                     <div className="sn-meta">{"Note maximale : " + fmtN(m.coefficient) + (m.groupe ? " · partie de " + m.groupe + " (sur " + fmtN(m.matiere_coefficient) + ")" : "") + (m.categorie ? " · " + m.categorie : "")}</div>
                   </div>
                   <div className="sn-barre"><i style={{ width: pc + "%" }} /></div>
-                  <div className="sn-meta"><b>{n + " / " + eleves.length}</b>{pc === 100 ? " · complet ✓" : " notes saisies"}</div>
+                  <div className="sn-meta"><b>{n + " / " + eleves.length}</b>{pc === 100 ? " · complet ✓" : " notes saisies"}{n > 0 && n < eleves.length && <span className="sn-pm" data-testid="avert-matiere">{"⚠ " + (eleves.length - n) + " manquante" + (eleves.length - n > 1 ? "s" : "")}</span>}</div>
                 </div>
                 <div className="sn-aide">{"Entrée : élève suivant · Maj+Entrée : élève précédent · tapez A pour absent"}</div>
                 <div className="sn-table-wrap">
@@ -682,6 +730,23 @@ export default function SaisieNotes() {
                   <button type="button" className={"sn-seg" + (ordre === "droite" ? " on" : "")} onClick={() => changerOrdre("droite")}>{"→ matière suivante"}</button>
                 </div>
               </div>
+              <div className="sn-actions">
+                <button type="button" className="sn-seg" data-testid="palmares-imprimer" disabled={palmaresEnCours} onClick={() => sortirPalmares("print")}>{palmaresEnCours ? "Préparation…" : "Imprimer le palmarès"}</button>
+                <button type="button" className="sn-seg" data-testid="palmares-pdf" disabled={palmaresEnCours} onClick={() => sortirPalmares("download")}>{"⬇ Télécharger le palmarès (PDF)"}</button>
+                <span className="sn-meta">{"Palmarès rempli avec les notes de cette vue d'ensemble (même document que Documents imprimables)."}</span>
+              </div>
+              {incompletes.length > 0 && (
+                <div className="sn-warn" data-testid="avert-manquantes" role="alert">
+                  <span><b>{"⚠ " + incompletes.length + (incompletes.length > 1 ? " élèves ont" : " élève a") + " des notes manquantes"}</b>{" (" + nbManquantes + " note" + (nbManquantes > 1 ? "s" : "") + " au total) : " + listeNoms(incompletes.map((x) => x.e.nom + " " + (x.e.prenom || "")), 6) + "."}</span>
+                  <button type="button" className={"sn-seg" + (filtreIds ? " on" : "")} data-testid="filtre-incompletes" onClick={() => setFiltreIds(filtreIds ? null : new Set(incompletes.map((x) => x.e.id)))}>{filtreIds ? "Voir tous les élèves" : "Voir seulement ces élèves"}</button>
+                </div>
+              )}
+              {filtreIds && incompletes.length === 0 && (
+                <div className="sn-warn ok" data-testid="avert-complet">
+                  <span><b>{"✓ Plus aucune note manquante."}</b></span>
+                  <button type="button" className="sn-seg" onClick={() => setFiltreIds(null)}>{"Voir tous les élèves"}</button>
+                </div>
+              )}
               <div className="sn-table-wrap">
                 <table className="sn-table">
                   <thead>
@@ -697,19 +762,20 @@ export default function SaisieNotes() {
                     </tr>
                   </thead>
                   <tbody>
-                    {eleves.map((e, i) => {
+                    {(filtreIds ? eleves.filter((x) => filtreIds.has(x.id)) : eleves).map((e, i, liste) => {
                       let tot = 0, max = 0;
                       matieres.forEach((m) => {
                         const n = grille.notes[cle(m.id, e.id)];
                         if (n && !n.absent && n.note !== null && n.note !== undefined) { tot += Number(n.note); max += Number(m.coefficient); }
                       });
+                      const manque = aDesNotes ? manquantesDe(e) : [];
                       return (
                         <tr key={e.id}>
-                          <td>{i + 1}</td>
-                          <td className="nom"><div className="sn-eleve">{avatar(e)}<span>{e.nom + " " + (e.prenom || "")}</span></div></td>
+                          <td>{eleves.indexOf(e) + 1}</td>
+                          <td className="nom"><div className="sn-eleve">{avatar(e)}<span>{e.nom + " " + (e.prenom || "")}</span>{manque.length > 0 && <span className="sn-pm" data-testid="avert-ligne" title={"Notes manquantes : " + manque.map(nomCourt).join(", ")}>{"⚠ " + manque.length}</span>}</div></td>
                           {matieres.map((m, j) => {
                             const c = cellules[cle(m.id, e.id)] || {};
-                            return <td key={m.id}>{champ(m, e, true, { r: i, c: j, nbR: eleves.length, nbC: matieres.length, mode: ordre, vue: "tout" })}{c.msg && c.etat === "err" && <span className="sn-msg">{c.msg}</span>}</td>;
+                            return <td key={m.id}>{champ(m, e, true, { r: i, c: j, nbR: liste.length, nbC: matieres.length, mode: ordre, vue: "tout" })}{c.msg && c.etat === "err" && <span className="sn-msg">{c.msg}</span>}</td>;
                           })}
                           <td><b>{max > 0 ? fmtN(tot) : "—"}</b></td>
                           <td><b>{max > 0 ? fmtN((tot / max) * base) : "—"}</b></td>
@@ -750,6 +816,9 @@ export default function SaisieNotes() {
                     <button type="button" className="sn-btn ghost" disabled={i0 === eleves.length - 1} onClick={() => allerEleve(i0 + 1)}>{"Suivant →"}</button>
                   </div>
                 </div>
+                {aDesNotes && manquantesDe(e).length > 0 && (
+                  <div className="sn-warn" data-testid="avert-eleve" role="alert"><span><b>{"⚠ Notes manquantes (" + manquantesDe(e).length + ")"}</b>{" : " + manquantesDe(e).map(nomCourt).join(", ") + "."}</span></div>
+                )}
                 <div className="sn-aide">{"Entrée : matière suivante · Maj+Entrée : précédente · après la dernière matière, on passe à l'élève suivant · tapez A pour absent"}</div>
                 <div className="sn-table-wrap">
                   <table className="sn-table">
@@ -817,6 +886,11 @@ export default function SaisieNotes() {
               {resume.nb > 0 ? resume.nb + " note" + (resume.nb > 1 ? "s" : "") + " enregistrée" + (resume.nb > 1 ? "s" : "") + " pendant cette session" : "Aucune note modifiée pendant cette session"}
               {resume.matieres && resume.matieres.length > 0 ? " (" + resume.matieres.join(", ") + ")" : ""}.
             </p>
+            {incompletes.length > 0 && (
+              <div className="sn-warn" data-testid="avert-fin" role="alert" style={{ textAlign: "left" }}>
+                <span><b>{"⚠ Attention : " + incompletes.length + (incompletes.length > 1 ? " élèves ont" : " élève a") + " encore des notes manquantes"}</b>{" dans " + (classe ? classe.nom : "cette classe") + (periode ? " (" + periode.nom + ")" : "") + " : " + listeNoms(incompletes.map((x) => x.e.nom + " " + (x.e.prenom || "")), 8) + ". Tu peux les compléter plus tard dans la vue d'ensemble."}</span>
+              </div>
+            )}
             <button className="sn-btn" onClick={() => setResume(null)}>Fermer</button>
           </div>
         </div>

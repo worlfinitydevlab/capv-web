@@ -144,6 +144,9 @@ export async function calculerBulletin(store, outils, classId, periodRef, roomId
   }
   const classes = eleves.filter((e) => e.moyenne !== null).sort((a, b) => b.moyenne - a.moyenne);
   classes.forEach((e, i) => { e.rang = i > 0 && classes[i - 1].moyenne === e.moyenne ? classes[i - 1].rang : i + 1; });
+  // ordre d'affichage du bulletin : par rang (1er, 2e, ...) ; a rang egal l'ordre alphabetique ; les eleves sans moyenne a la fin
+  // (la Saisie des notes reste en ordre alphabetique : elle ne passe pas par ici)
+  eleves.sort((a, b) => (a.rang && b.rang ? a.rang - b.rang : a.rang ? -1 : b.rang ? 1 : 0) || nomEleve(a, b));
   return {
     base, parametres: P, controle_general: estCG, periodes_prises: prises.length, categories, max_total: categories.reduce((a, k) => a + k.max_total, 0), matieres_sans_categorie: orphelines.length, eleves,
     salle: roomId ? { id: roomId, nom: nomSalle[roomId] } : null,

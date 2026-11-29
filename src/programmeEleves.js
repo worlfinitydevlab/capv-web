@@ -2,7 +2,8 @@
 //   - Lecture COMPLETE (pages de 1000) : le serveur ne renvoie que 1000 lignes d'un coup, donc un etablissement
 //     de plus de 1000 affectations perdait des eleves (ils n'apparaissaient plus, ni dans la recherche ni dans la liste).
 //   - Seules les affectations ACTIVES comptent (les anciennes, supprimees quand un eleve change de classe, ne comptent plus).
-//   - Tri alphabetique : nom, puis prenom.
+//   - Tri alphabetique : nom, puis prenom. La comparaison ignore les accents, les majuscules, les espaces en trop et la ponctuation
+//     (apostrophe, tiret, point...) : "  de la Cruz", "DE LA CRUZ" et "De-La-Cruz" se classent pareil ; un nom vide passe a la fin.
 //   - Filtres Section / Classe / Salle, construits a partir des eleves reellement concernes :
 //       programme d'UNE section              -> pas de choix de section, seulement ses classes puis ses salles ;
 //       programme de TOUT l'etablissement    -> Section, puis Classe, puis Salle.
@@ -13,7 +14,17 @@ export const SANS = "__sans__";
 export const FILTRE_VIDE = { section: "", classe: "", salle: "", q: "" };
 
 const cmpTxt = (a, b) => String(a == null ? "" : a).localeCompare(String(b == null ? "" : b), "fr", { sensitivity: "base", numeric: true });
-export const comparerEleves = (a, b) => cmpTxt(a.nom, b.nom) || cmpTxt(a.prenom, b.prenom) || cmpTxt(a.matricule, b.matricule);
+
+// Cle de tri d'un nom : lettres et chiffres seulement, sans accents ni majuscules, un seul espace entre les mots.
+// Un nom vide donne "\uffff" : il passe apres tous les autres.
+export function cleNom(s) {
+  const k = String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/œ/g, "oe").replace(/æ/g, "ae").replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+    .replace(/\d+/g, (n) => n.padStart(12, "0")); // « 2 » avant « 19 » (ordre numerique)
+  return k || "\uffff";
+}
+const cmpCle = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+export const comparerEleves = (a, b) => cmpCle(cleNom(a.nom), cleNom(b.nom)) || cmpCle(cleNom(a.prenom), cleNom(b.prenom)) || cmpTxt(a.matricule, b.matricule);
 export const trierEleves = (liste) => [...liste].sort(comparerEleves);
 
 // Texte sans accents ni majuscules, pour chercher "eleve" dans "Élève".
@@ -204,3 +215,26 @@ export function appliquerFiltres(lignes, filtre) {
 }
 
 export const filtreActif = (f) => !!(f && (f.section || f.classe || f.salle || (f.q && f.q.trim())));
+
+// Tri d'un tableau de lignes par une colonne (clic sur l'en-tete). cle : matricule | nom | prenom | classe | salle | paye | restant.
+// sens : 1 = croissant, -1 = decroissant. A valeur egale : ordre alphabetique (nom, puis prenom). "classe" suit l'ordre de Regles academiques.
+export const COLONNES_TRI = ["matricule", "nom", "prenom", "classe", "salle", "paye", "restant"];
+export function trierLignes(lignes, cle, sens, ordre) {
+  const s = sens === -1 ? -1 : 1;
+  const rang = rangDe(ordre);
+  const classeRang = (l) => (l.classe_id === SANS ? Infinity : rang(l.classe_nom));
+  const primaire = {
+    matricule: (a, b) => cmpTxt(a.matricule, b.matricule),
+    nom: (a, b) => cmpCle(cleNom(a.nom), cleNom(b.nom)),
+    prenom: (a, b) => cmpCle(cleNom(a.prenom), cleNom(b.prenom)),
+    classe: (a, b) => { const x = classeRang(a), y = classeRang(b); return x === y ? cmpCle(cleNom(a.classe_nom), cleNom(b.classe_nom)) : x === Infinity ? 1 : y === Infinity ? -1 : x - y; },
+    salle: (a, b) => cmpCle(cleNom(a.salle_nom), cleNom(b.salle_nom)),
+    paye: (a, b) => (a.paye || 0) - (b.paye || 0),
+    restant: (a, b) => (a.restant || 0) - (b.restant || 0)
+  }[cle];
+  if (!primaire) return [...lignes].sort(comparerEleves);
+  const departage = cle === "prenom"
+    ? (a, b) => cmpCle(cleNom(a.nom), cleNom(b.nom)) || comparerEleves(a, b)
+    : comparerEleves;
+  return [...lignes].sort((a, b) => s * primaire(a, b) || departage(a, b));
+}

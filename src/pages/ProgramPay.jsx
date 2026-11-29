@@ -8,7 +8,7 @@ import { printUnifiedReceipt, downloadUnifiedReceiptPDF, buildUnifiedReceiptHTML
 import { genererEcritureEncaissement } from "../accountingHelpers.js";
 import { lireTout } from "../classeProposee.js";
 import { lireOrdre } from "../passageAnnee.js";
-import { chargerContexte, chargerEleves, idsConcernes, lignesProgramme, appliquerFiltres, motsRecherche, correspond, FILTRE_VIDE } from "../programmeEleves.js";
+import { chargerContexte, chargerEleves, idsConcernes, lignesProgramme, appliquerFiltres, trierLignes, motsRecherche, correspond, FILTRE_VIDE } from "../programmeEleves.js";
 import FiltresEleves from "../components/FiltresEleves.jsx";
 
 export default function ProgramPay({ activeSession }) {
@@ -33,6 +33,7 @@ export default function ProgramPay({ activeSession }) {
   const [progLignes, setProgLignes] = useState([]);
   const [progCharge, setProgCharge] = useState(false);
   const [filtre, setFiltre] = useState(FILTRE_VIDE);
+  const [tri, setTri] = useState({ cle: "nom", sens: 1 }); // tri du tableau « Par programme » : clic sur un en-tete
   const elevesRef = useRef(null);
 
   const [payModal, setPayModal] = useState(null);
@@ -203,7 +204,7 @@ export default function ProgramPay({ activeSession }) {
 
   const selectProgram = async (p, garderFiltre) => {
     setSelProgram(p);
-    if (!garderFiltre) setFiltre(FILTRE_VIDE);
+    if (!garderFiltre) { setFiltre(FILTRE_VIDE); setTri({ cle: "nom", sens: 1 }); }
     setProgCharge(true);
     if (!garderFiltre) setProgLignes([]);
     try {
@@ -216,7 +217,13 @@ export default function ProgramPay({ activeSession }) {
   };
   const openPayFromProg = (l) => ouvrirPaiement({ id: l.student_id, prenom: l.prenom, nom: l.nom, matricule: l.matricule }, selProgram, l.restant);
 
-  const visibles = useMemo(() => appliquerFiltres(progLignes, filtre), [progLignes, filtre]);
+  const visibles = useMemo(() => trierLignes(appliquerFiltres(progLignes, filtre), tri.cle, tri.sens, ordre), [progLignes, filtre, tri, ordre]);
+  const trierPar = (cle) => setTri((t) => (t.cle === cle ? { cle, sens: -t.sens } : { cle, sens: 1 }));
+  const enteteTri = (cle, libelle, style) => (
+    <th data-testid={"tri-" + cle} onClick={() => trierPar(cle)} style={{ cursor: "pointer", userSelect: "none", ...(style || {}) }} title={"Trier par " + libelle.toLowerCase()} aria-sort={tri.cle === cle ? (tri.sens === 1 ? "ascending" : "descending") : "none"}>
+      {libelle}{tri.cle === cle ? (tri.sens === 1 ? " \u25B2" : " \u25BC") : ""}
+    </th>
+  );
   const totalPaye = visibles.reduce((s, l) => s + l.paye, 0);
   const totalRestant = visibles.reduce((s, l) => s + l.restant, 0);
 
@@ -390,7 +397,7 @@ export default function ProgramPay({ activeSession }) {
                   <FiltresEleves lignes={progLignes} filtre={filtre} onChange={setFiltre} ordre={ordre} affiches={visibles.length} />
                   <div className="table-card">
                     <table className="data-table" data-testid="table-programme">
-                      <thead><tr><th style={{ width: "46px", textAlign: "center" }}>N°</th><th>Matricule</th><th>Nom</th><th>Prenom</th><th>Classe</th><th>Salle</th><th>Paye</th><th>Restant</th><th>Action</th></tr></thead>
+                      <thead><tr><th style={{ width: "46px", textAlign: "center" }}>N°</th>{enteteTri("matricule", "Matricule")}{enteteTri("nom", "Nom")}{enteteTri("prenom", "Prenom")}{enteteTri("classe", "Classe")}{enteteTri("salle", "Salle")}{enteteTri("paye", "Paye")}{enteteTri("restant", "Restant")}<th>Action</th></tr></thead>
                       <tbody>
                         {visibles.length === 0 && <tr><td colSpan="9" className="table-empty">{progLignes.length === 0 ? "Aucun eleve concerne." : "Aucun eleve ne correspond a ces filtres."}</td></tr>}
                         {visibles.map((p, i) => (
