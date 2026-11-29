@@ -125,7 +125,11 @@ function EcranPermissions(p) {
 }
 
 
-const EMPTY_FORM = { username: "", prenom: "", nom: "", email: "", telephone: "", role_nom: "", statut: "actif", password: "" };
+// Code caissier : choisi par l'administrateur (aucune numerotation automatique) ; imprime sur les recus a la place du nom du caissier.
+const FORMAT_CODE = /^[A-Za-z0-9._-]{1,12}$/;
+const nettoyerCode = (v) => String(v == null ? "" : v).trim();
+
+const EMPTY_FORM = { username: "", prenom: "", nom: "", email: "", telephone: "", role_nom: "", code_caissier: "", statut: "actif", password: "" };
 
 export default function Users() {
   const { token, user } = useAuth();
@@ -189,7 +193,7 @@ export default function Users() {
   const openNewUser = () => { setEditingUser(null); setForm(EMPTY_FORM); setError(""); setUserModal(true); };
   const openEditUser = (u) => {
     setEditingUser(u);
-    setForm({ username: u.username, prenom: u.prenom || "", nom: u.nom || "", email: u.email || "", telephone: u.telephone || "", role_nom: u.role_nom || "", statut: u.statut, password: "" });
+    setForm({ username: u.username, prenom: u.prenom || "", nom: u.nom || "", email: u.email || "", telephone: u.telephone || "", role_nom: u.role_nom || "", code_caissier: u.code_caissier || "", statut: u.statut, password: "" });
     setError(""); setUserModal(true);
   };
 
@@ -233,18 +237,63 @@ export default function Users() {
     setConfirmBusy(false);
   };
 
-  const requestSubmitUser = () => {
+  // Controle du code saisi : format, puis aucun autre compte ne l'utilise deja (majuscules et minuscules comptent pour pareil)
+  const controlerCode = async (code, idExclu) => {
+    if (!code) return null;
+    if (!FORMAT_CODE.test(code)) return "Le code caissier doit avoir de 1 a 12 caracteres : lettres, chiffres, tiret, point ou tiret bas (sans espace).";
+    const { data, error: e } = await getAuthedClient(token).from("users").select("id, username, nom_complet, code_caissier").not("code_caissier", "is", null);
+    if (e || !Array.isArray(data)) return "Impossible de verifier que ce code est libre. Reessaie.";
+    const pris = data.find((x) => x.id !== idExclu && nettoyerCode(x.code_caissier).toLowerCase() === code.toLowerCase());
+    return pris ? "Le code " + code + " est deja utilise par " + (pris.nom_complet || pris.username) + "." : null;
+  };
+
+  // Enregistre (ou retire, si vide) le code d'un compte, puis verifie que la ligne a bien ete modifiee
+  const enregistrerCode = async (idUser, code) => {
+    const supabase = getAuthedClient(token);
+    const { data: ligne, error: e0 } = await supabase.from("users").select("id, version").eq("id", idUser).maybeSingle();
+    if (e0 || !ligne) throw new Error("compte introuvable");
+    const { data, error: e1 } = await supabase.from("users").update({ code_caissier: code || null, version: (ligne.version || 0) + 1, last_modified_at: new Date().toISOString(), modified_by: user.username }).eq("id", idUser).select("id, code_caissier");
+    if (e1) throw e1;
+    if (!Array.isArray(data) || data.length !== 1) throw new Error("le serveur a refuse la modification");
+  };
+
+  const requestSubmitUser = async () => {
     setError("");
     if (!editingUser && !form.username.trim()) { setError("Identifiant requis"); return; }
     if (!form.role_nom) { setError("Role requis"); return; }
+    const code = nettoyerCode(form.code_caissier);
+    const codeChange = code !== (editingUser ? nettoyerCode(editingUser.code_caissier) : "");
+    if (codeChange) {
+      const erreurCode = await controlerCode(code, editingUser ? editingUser.id : null);
+      if (erreurCode) { setError(erreurCode); return; }
+    }
     requestConfirm(async () => {
       setSaving(true);
       try {
+        let idCode = editingUser ? editingUser.id : null;
         if (editingUser) {
           await callManageUsers(confirmPassword, { action: "edit", user_id: editingUser.id, prenom: form.prenom, nom: form.nom, email: form.email, telephone: form.telephone, role_nom: form.role_nom, statut: form.statut });
         } else {
           const d = await callManageUsers(confirmPassword, { action: "create", username: form.username, prenom: form.prenom, nom: form.nom, email: form.email, telephone: form.telephone, role_nom: form.role_nom, password: form.password });
           flash("Compte cree. Mot de passe : " + d.used_password);
+          if (codeChange && code) {
+            idCode = (d && (d.user_id || d.id || (d.user && d.user.id))) || null;
+            if (!idCode) {
+              const { data: nouveauCompte } = await getAuthedClient(token).from("users").select("id").eq("username", form.username.trim()).maybeSingle();
+              idCode = nouveauCompte ? nouveauCompte.id : null;
+            }
+          }
+        }
+        if (codeChange && (editingUser || code)) {
+          if (!idCode) { load(); setError("Le compte est cree, mais le code caissier n'a pas pu etre enregistre : modifie le compte pour le saisir."); setSaving(false); return; }
+          try {
+            await enregistrerCode(idCode, code);
+          } catch (ec) {
+            load();   // load() vide le message d'erreur : on l'affiche apres
+            setError("Le compte est enregistre, mais le code caissier n'a pas pu l'etre : " + (ec.message || "erreur") + ".");
+            setSaving(false); return;
+          }
+          if (editingUser) flash(code ? "Code caissier de " + editingUser.username + " : " + code : "Code caissier de " + editingUser.username + " retire (son nom s'affichera sur les recus).");
         }
         setUserModal(false);
         load();
@@ -496,6 +545,11 @@ export default function Users() {
             <div className="form-row">
               <div className="form-group"><label>Email</label><input value={form.email} onChange={(e) => setField("email", e.target.value)} /></div>
               <div className="form-group"><label>Telephone</label><input value={form.telephone} onChange={(e) => setField("telephone", e.target.value)} /></div>
+            </div>
+            <div className="form-group" style={{ marginBottom: "14px" }}>
+              <label>Code caissier (optionnel)</label>
+              <input value={form.code_caissier} onChange={(e) => setField("code_caissier", e.target.value)} maxLength={12} placeholder="ex. C01" data-testid="code-caissier" />
+              <div style={{ fontSize: "12px", color: "var(--text-soft)", marginTop: "4px" }}>Choisi par l'administrateur. Il s'imprime sur les recus a la place du nom. Laisse vide pour garder le nom.</div>
             </div>
             <div className="form-row">
               <div className="form-group">
