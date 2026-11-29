@@ -4,7 +4,7 @@ import { useYear } from "../YearContext.jsx";
 import { useSettings } from "../SettingsContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
 import { useDroit } from "../PermissionsContext.jsx";
-import { printUnifiedReceipt, downloadUnifiedReceiptPDF } from "../receiptTemplate.js";
+import { printUnifiedReceipt, downloadUnifiedReceiptPDF, caissierDuRecu } from "../receiptTemplate.js";
 
 import { genererEcritureEncaissement } from "../accountingHelpers.js";
 
@@ -22,7 +22,7 @@ export default function MiscFees({ activeSession }) {
     ],
     montant: p.montant, monnaie: p.monnaie,
     montant_label: "Montant paye",
-    code_caissier: p.code_caissier || "-",
+    code_caissier: caissierDuRecu(p),
     created_at: p.created_at,
     statut_annule: p.statut === "annule",
     montant_recu: p.montant_recu

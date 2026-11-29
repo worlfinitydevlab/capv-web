@@ -4,7 +4,7 @@ import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supaba
 import { useSettings } from "../SettingsContext.jsx";
 import { useYear } from "../YearContext.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
-import { printUnifiedReceipt, downloadUnifiedReceiptPDF } from "../receiptTemplate.js";
+import { printUnifiedReceipt, downloadUnifiedReceiptPDF, caissierDuRecu } from "../receiptTemplate.js";
 
 export default function CaisseDecaissement() {
   const { token, user } = useAuth();
@@ -92,8 +92,8 @@ export default function CaisseDecaissement() {
     ],
     montant: rec.montant, monnaie: rec.monnaie || "HTG",
     montant_label: "Montant",
-    code_caissier: rec.code_caissier || user.username,
-    created_at: rec.date,
+    code_caissier: caissierDuRecu(rec),
+    created_at: rec.created_at || rec.date,
     note: "Statut : en attente de finalisation"
   });
 

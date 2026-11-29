@@ -4,7 +4,7 @@ import { getAuthedClient } from "../supabaseClient.js";
 import { useYear } from "../YearContext.jsx";
 import { useSettings } from "../SettingsContext.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
-import { printUnifiedReceipt, buildUnifiedReceiptHTML, downloadUnifiedReceiptPDF } from "../receiptTemplate.js";
+import { printUnifiedReceipt, buildUnifiedReceiptHTML, downloadUnifiedReceiptPDF, caissierDuRecu, dateHeureRecu } from "../receiptTemplate.js";
 
 const inputStyle = {
   width: "100%", padding: "11px 14px", borderRadius: "10px",
@@ -189,11 +189,11 @@ export default function StoreSale({ activeSession }) {
     ),
     montant: sale.montant_total, monnaie: sale.monnaie || "HTG",
     montant_label: "Total paye",
-    code_caissier: sale.code_caissier || user.username,
+    code_caissier: caissierDuRecu(sale),
     created_at: sale.date_emission,
     statut_annule: sale.statut === "annule",
     montant_recu: sale.montant_recu,
-    note: "IMPORTANT : Ce recu est valable jusqu'au " + (sale.date_expiration || "") + ". Passe ce delai, les articles non recuperes seront remis en stock."
+    note: "IMPORTANT : Ce recu est valable jusqu'au " + dateHeureRecu(sale.date_expiration) + ". Passe ce delai, les articles non recuperes seront remis en stock."
   });
 
   const genererRecuVente = async (supabase, academicYear) => {

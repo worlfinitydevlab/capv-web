@@ -26,9 +26,49 @@ function getFormatDimensions(settings) {
 //   receipt_number, type_label (ex: "Frais scolaires"),
 //   lines: [{ label, value }],           // lignes flexibles selon le type de recu
 //   montant, monnaie, montant_label,      // ex: "Montant paye" ou "Montant decaisse"
-//   code_caissier,                        // identifiant du caissier (jamais le nom)
-//   created_at, statut_annule (optionnel)
+//   code_caissier,                        // caissier qui a ENREGISTRE l'operation (voir caissierDuRecu), jamais la personne qui ouvre le recu
+//   created_at, statut_annule (optionnel) // created_at : date ISO ou date-heure ; imprime "29/11/2026 a 08:24" (voir dateHeureRecu)
 // }
+
+// Caissier imprime sur le recu : celui qui a ENREGISTRE l'operation, garde avec la ligne en base
+// (code_caissier si la ligne en a un, sinon nom_caissier, sinon caissier pour les decaissements).
+// Jamais l'utilisateur connecte : un recu rouvert par quelqu'un d'autre garde son caissier d'origine.
+export function caissierDuRecu(p) {
+  if (!p) return "-";
+  const v = [p.code_caissier, p.nom_caissier, p.caissier].find((x) => x != null && String(x).trim() !== "");
+  return v == null ? "-" : String(v).trim().replace(/\s+/g, " ");
+}
+
+// Date et heure du recu : "29/11/2026 \u00e0 08:24" (heure d'Haiti). Une date sans heure donne "29/11/2026".
+// Accepte une date ISO (avec ou sans fuseau, avec ou sans fractions de seconde), un objet Date ou "29/11/2026 08:24:11".
+// Un texte non reconnu est renvoye tel quel.
+export function dateHeureRecu(v) {
+  if (v == null || v === "") return "";
+  const dmy = (j, m, a) => j + "/" + m + "/" + a;
+  if (v instanceof Date) {
+    if (isNaN(v.getTime())) return "";
+    const p = {};
+    new Intl.DateTimeFormat("fr-FR", { timeZone: "America/Port-au-Prince", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(v).forEach((x) => { p[x.type] = x.value; });
+    return dmy(p.day, p.month, p.year) + " \u00e0 " + p.hour + ":" + p.minute;
+  }
+  const t = String(v).trim();
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return dmy(m[3], m[2], m[1]);
+  m = t.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:[.,]\d+)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i);
+  if (m) {
+    if (!m[6]) return dmy(m[3], m[2], m[1]) + " \u00e0 " + m[4] + ":" + m[5];
+    const tz = m[6].toUpperCase() === "Z" ? "Z" : (m[6].length === 3 ? m[6] + ":00" : (m[6].indexOf(":") < 0 ? m[6].slice(0, 3) + ":" + m[6].slice(3) : m[6]));
+    const d = new Date(m[1] + "-" + m[2] + "-" + m[3] + "T" + m[4] + ":" + m[5] + ":00" + tz);
+    return isNaN(d.getTime()) ? t : dateHeureRecu(d);
+  }
+  m = t.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[\s,\u00a0\u202f]+(\d{2}):(\d{2})(?::\d{2})?)?$/);
+  if (m) return dmy(m[1], m[2], m[3]) + (m[4] ? " \u00e0 " + m[4] + ":" + m[5] : "");
+  return t;
+}
+
+const echapperHtml = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
 export function buildUnifiedReceiptHTML(rec, settings) {
   const { widthPx } = getFormatDimensions(settings);
   const nomEtab = settings.nom_etablissement || "Coll\u00e8ge Adventiste de P\u00e9tion-Ville";
@@ -69,8 +109,8 @@ export function buildUnifiedReceiptHTML(rec, settings) {
       </div>
       <div style="text-align:center;font-size:14px;font-weight:800;color:#c79a3a;letter-spacing:1px;background:#fdf6e3;padding:8px;border-radius:8px;margin-bottom:14px;">${rec.receipt_number}</div>
       ${lignesHtml}
-      <div class="rl" style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #e2e8f0;font-size:13px;"><span style="color:#64748b;">Date</span><strong>${rec.created_at || ""}</strong></div>
-      <div class="rl" style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #e2e8f0;font-size:13px;"><span style="color:#64748b;">Caissier</span><strong>${rec.code_caissier || "-"}</strong></div>
+      <div class="rl" style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #e2e8f0;font-size:13px;"><span style="color:#64748b;">Date</span><strong>${echapperHtml(dateHeureRecu(rec.created_at))}</strong></div>
+      <div class="rl" style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #e2e8f0;font-size:13px;"><span style="color:#64748b;">Caissier</span><strong>${echapperHtml(rec.code_caissier || "-")}</strong></div>
       ${changeHtml}
       ${soldeHtml}
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;background:${rec.statut_annule ? "#94a3b8" : "#1e2a78"};color:#fff;padding:13px 15px;border-radius:10px;"><span style="font-size:13px;opacity:.85;">${rec.montant_label || "Montant"}</span><strong style="font-size:19px;font-family:Georgia,serif;">${fmt(rec.montant)} ${rec.monnaie || "HTG"}</strong></div>

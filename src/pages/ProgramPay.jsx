@@ -4,7 +4,7 @@ import { getAuthedClient } from "../supabaseClient.js";
 import { useYear } from "../YearContext.jsx";
 import { useSettings } from "../SettingsContext.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
-import { printUnifiedReceipt, downloadUnifiedReceiptPDF, buildUnifiedReceiptHTML } from "../receiptTemplate.js";
+import { printUnifiedReceipt, downloadUnifiedReceiptPDF, buildUnifiedReceiptHTML, caissierDuRecu } from "../receiptTemplate.js";
 import { genererEcritureEncaissement } from "../accountingHelpers.js";
 import { lireTout } from "../classeProposee.js";
 import { lireOrdre } from "../passageAnnee.js";
@@ -59,7 +59,7 @@ export default function ProgramPay({ activeSession }) {
     ],
     montant: p.montant, monnaie: p.monnaie,
     montant_label: "Montant paye",
-    code_caissier: p.code_caissier || user.username,
+    code_caissier: caissierDuRecu(p),
     created_at: p.created_at,
     statut_annule: p.statut === "annule",
     montant_recu: p.montant_recu,
@@ -275,7 +275,7 @@ export default function ProgramPay({ activeSession }) {
 
       setLastReceipt({
         ...newPay, prenom: payModal.student.prenom, nom: payModal.student.nom, matricule: payModal.student.matricule,
-        programme_nom: payModal.program.nom, montant_recu: montantRecu, solde_restant: soldeRestant, code_caissier: user.username
+        programme_nom: payModal.program.nom, montant_recu: montantRecu, solde_restant: soldeRestant
       });
       setPayModal(null);
       setPayMontantRecu("");

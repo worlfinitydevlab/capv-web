@@ -5,7 +5,7 @@ import { useYear } from "../YearContext.jsx";
 import { useSettings } from "../SettingsContext.jsx";
 import { useDevice } from "../DeviceContext.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
-import { printUnifiedReceipt, buildUnifiedReceiptHTML, downloadUnifiedReceiptPDF, waitForImages } from "../receiptTemplate.js";
+import { printUnifiedReceipt, buildUnifiedReceiptHTML, downloadUnifiedReceiptPDF, waitForImages, caissierDuRecu } from "../receiptTemplate.js";
 import { jsPDF } from "jspdf";
 import html2canvas from "html2canvas";
 import MiscFees from "./MiscFees.jsx";
@@ -261,8 +261,7 @@ export default function Cashier() {
 
       setLastReceipt({
         ...newPay, prenom: situation.student.prenom, nom: situation.student.nom, matricule: situation.student.matricule,
-        montant_recu: montantRecu, solde_restant: soldeRestant, echeances, total_restant_annee: totalRestantAnnee,
-        code_caissier: user.code_caissier || user.username
+        montant_recu: montantRecu, solde_restant: soldeRestant, echeances, total_restant_annee: totalRestantAnnee
       });
       setPayModal(null);
       setPayMontantRecu("");
@@ -540,7 +539,7 @@ export default function Cashier() {
     ],
     montant: p.montant, monnaie: p.monnaie,
     montant_label: "Montant paye",
-    code_caissier: p.code_caissier || user.username,
+    code_caissier: caissierDuRecu(p),
     created_at: p.created_at,
     statut_annule: p.statut === "annule",
     montant_recu: p.montant_recu,
