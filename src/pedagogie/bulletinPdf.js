@@ -66,7 +66,9 @@ function dessinerPage(doc, W, H, M, s, ctx) {
   doc.setFont("helvetica", "bold");
   doc.text(ajuster(doc, titre.toUpperCase(), largeurTexte, 9.5 * s, 6 * s), cx, y + 11.8 * s, { align: "center" });
   doc.setTextColor(...TEXTE); doc.setFont("helvetica", "bold"); doc.setFontSize(10.5 * s);
-  doc.text(ajuster(doc, "Classe : " + contexte.classe, largeurTexte, 10.5 * s, 7 * s), cx, y + 16.8 * s, { align: "center" });
+  // la salle de l'eleve (bulletin de toute la classe) ou la salle choisie (bulletin d'une salle)
+  const salle = e.salle || contexte.salle || "";
+  doc.text(ajuster(doc, "Classe : " + contexte.classe + (salle ? "  -  " + salle : ""), largeurTexte, 10.5 * s, 7 * s), cx, y + 16.8 * s, { align: "center" });
   doc.setFont("helvetica", "normal"); doc.setFontSize(9 * s); doc.setTextColor(...SOURDINE);
   doc.text("Année scolaire : " + contexte.annee, cx, y + 21.2 * s, { align: "center" });
   y += Math.max(logoH, 22.5 * s) + 1.2 * s;
@@ -239,7 +241,7 @@ export async function creerBulletinsPdf({ eleves, data, contexte, settings, dim,
 
 const slug = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 export function nomFichierBulletin(contexte, eleve) {
-  return "Bulletin_" + (eleve ? slug(eleve.nom) + "_" + slug(eleve.prenom) : "Classe_" + slug(contexte.classe)) + "_" + slug(contexte.periode) + ".pdf";
+  return "Bulletin_" + (eleve ? slug(eleve.nom) + "_" + slug(eleve.prenom) : "Classe_" + slug(contexte.classe) + (contexte.salle ? "_" + slug(contexte.salle) : "")) + "_" + slug(contexte.periode) + ".pdf";
 }
 
 /* ---------- aides communes (format du papier, URL du logo) ---------- */

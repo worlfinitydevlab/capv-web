@@ -3,29 +3,11 @@ import { useAuth } from "../AuthContext.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
 import { useYear } from "../YearContext.jsx";
+import { lireTout } from "../classeProposee.js";
+import { lireOrdre } from "../passageAnnee.js";
+import { computeParticipants, lignesProgramme, appliquerFiltres, anneesNecessaires, FILTRE_VIDE } from "../programmeEleves.js";
+import FiltresEleves from "../components/FiltresEleves.jsx";
 
-function computeParticipants(program, targets, programStudents, assignments, classes, students, year) {
-  const ids = new Set();
-  if (program.cible_type === "etablissement") {
-    assignments.filter((a) => a.academic_year_uuid === (program.academic_year_uuid || year.id)).forEach((a) => ids.add(a.student_uuid));
-  } else if (program.cible_type === "liste") {
-    programStudents.filter((ps) => ps.program_uuid === program.id).forEach((ps) => ids.add(ps.student_uuid));
-  } else {
-    const progTargets = targets.filter((t) => t.program_uuid === program.id);
-    const yr = program.academic_year_uuid || year.id;
-    for (const t of progTargets) {
-      if (t.target_type === "classe") {
-        assignments.filter((a) => a.class_uuid === t.target_uuid && a.academic_year_uuid === yr).forEach((a) => ids.add(a.student_uuid));
-      } else if (t.target_type === "salle") {
-        assignments.filter((a) => a.room_uuid === t.target_uuid && a.academic_year_uuid === yr).forEach((a) => ids.add(a.student_uuid));
-      } else if (t.target_type === "section") {
-        const classIds = classes.filter((c) => c.section_uuid === t.target_uuid).map((c) => c.id);
-        assignments.filter((a) => classIds.includes(a.class_uuid) && a.academic_year_uuid === yr).forEach((a) => ids.add(a.student_uuid));
-      }
-    }
-  }
-  return [...ids].map((id) => students.find((s) => s.id === id)).filter(Boolean);
-}
 
 const EMPTY_FORM = { nom: "", description: "", responsable: "", date_evenement: "", inscription_debut: "", inscription_fin: "", cout: "", monnaie: "HTG", max_participants: "", date_limite_paiement: "", cible_type: "etablissement" };
 
@@ -50,6 +32,8 @@ export default function Programs() {
   const [selProgram, setSelProgram] = useState(null);
   const [detailTab, setDetailTab] = useState("dashboard");
   const [detailFilter, setDetailFilter] = useState("tous");
+  const [filtreEleves, setFiltreEleves] = useState(FILTRE_VIDE);
+  const [ordreClasses, setOrdreClasses] = useState([]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProgram, setEditingProgram] = useState(null);
@@ -77,25 +61,24 @@ export default function Programs() {
       setTargets(tgts || []);
       const { data: ps } = await supabase.from("program_students").select("*");
       setProgramStudents(ps || []);
-      const { data: pays } = await supabase.from("program_payments").select("*").eq("statut", "valide");
-      setPayments(pays || []);
-      const { data: asg } = await supabase.from("assignments").select("*");
-      setAssignments(asg || []);
+      setPayments(await lireTout((a, b) => supabase.from("program_payments").select("*").eq("statut", "valide").order("id").range(a, b)));
+      const annees = anneesNecessaires(progs || [], year);
+      setAssignments(annees.length ? await lireTout((a, b) => supabase.from("assignments").select("id, student_uuid, class_uuid, room_uuid, academic_year_uuid").in("academic_year_uuid", annees).is("deleted_at", null).order("id").range(a, b)) : []);
       const { data: cls } = await supabase.from("classes").select("*");
       setClasses(cls || []);
       const { data: secs } = await supabase.from("sections").select("*");
       setSections(secs || []);
       const { data: rms } = await supabase.from("rooms").select("*");
       setRooms(rms || []);
-      const { data: sts } = await supabase.from("students").select("id, matricule, nom, prenom");
-      setStudents(sts || []);
+      setStudents(await lireTout((a, b) => supabase.from("students").select("id, matricule, nom, prenom").is("deleted_at", null).order("id").range(a, b)));
+      lireOrdre(supabase).then(setOrdreClasses).catch(() => setOrdreClasses([]));
     } catch (e) {
       setError(e.message || "Erreur de chargement");
     }
     setLoading(false);
   };
 
-  useEffect(() => { load(); }, [token]);
+  useEffect(() => { load(); }, [token, year && year.id]);
 
   const fmt = (n) => Number(n || 0).toLocaleString();
 
@@ -239,7 +222,7 @@ export default function Programs() {
     } catch (e) { setError(e.message || "Erreur"); }
   };
 
-  const openDetail = (p) => { setSelProgram(p); setDetailTab("dashboard"); setDetailFilter("tous"); setView("detail"); };
+  const openDetail = (p) => { setSelProgram(p); setDetailTab("dashboard"); setDetailFilter("tous"); setFiltreEleves(FILTRE_VIDE); setView("detail"); };
   const backToList = () => { setView("list"); setSelProgram(null); load(); };
 
   const statutBadge = (s) => {
@@ -251,15 +234,8 @@ export default function Programs() {
   if (loading) return <div className="page"><p style={{ color: "var(--text-dim)" }}>Chargement...</p></div>;
 
   if (view === "detail" && selProgram) {
-    const participants = year ? computeParticipants(selProgram, targets, programStudents, assignments, classes, students, year) : [];
     const progPayments = payments.filter((p) => p.program_uuid === selProgram.id).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    const enriched = participants.map((s) => {
-      const paye = progPayments.filter((p) => p.student_uuid === s.id).reduce((sum, p) => sum + Number(p.montant), 0);
-      let statut = "aucun";
-      if (paye >= selProgram.cout && selProgram.cout > 0) statut = "complet";
-      else if (paye > 0) statut = "partiel";
-      return { ...s, paye, restant: Math.max(0, selProgram.cout - paye), statut };
-    });
+    const enriched = year ? lignesProgramme(selProgram, { targets, programStudents, assignments, classes, sections, rooms }, students, year, progPayments) : [];
     const complets = enriched.filter((e) => e.statut === "complet").length;
     const partiels = enriched.filter((e) => e.statut === "partiel").length;
     const aucun = enriched.filter((e) => e.statut === "aucun").length;
@@ -267,7 +243,8 @@ export default function Programs() {
     const attendu = enriched.length * selProgram.cout;
     const nbInscrits = complets + partiels;
     const tauxParticipation = enriched.length > 0 ? Math.round((nbInscrits / enriched.length) * 100) : 0;
-    const filteredParticipants = enriched.filter((e) => detailFilter === "tous" ? true : e.statut === detailFilter);
+    const parStatut = enriched.filter((e) => detailFilter === "tous" ? true : e.statut === detailFilter);
+    const filteredParticipants = appliquerFiltres(parStatut, filtreEleves);
     const paymentsWithNames = progPayments.map((p) => { const s = students.find((x) => x.id === p.student_uuid); return { ...p, prenom: s ? s.prenom : "?", nom: s ? s.nom : "?" }; });
 
     return (
@@ -313,15 +290,20 @@ export default function Programs() {
                 </button>
               ))}
             </div>
+            <FiltresEleves lignes={parStatut} filtre={filtreEleves} onChange={setFiltreEleves} ordre={ordreClasses} affiches={filteredParticipants.length} />
             <div className="table-card">
               <table className="data-table">
-                <thead><tr><th>Matricule</th><th>Eleve</th><th>Paye</th><th>Restant</th><th>Statut</th></tr></thead>
+                <thead><tr><th style={{ width: "46px", textAlign: "center" }}>N°</th><th>Matricule</th><th>Nom</th><th>Prenom</th><th>Classe</th><th>Salle</th><th>Paye</th><th>Restant</th><th>Statut</th></tr></thead>
                 <tbody>
-                  {filteredParticipants.length === 0 && <tr><td colSpan="5" className="table-empty">Aucun eleve.</td></tr>}
-                  {filteredParticipants.map((s) => (
+                  {filteredParticipants.length === 0 && <tr><td colSpan="9" className="table-empty">Aucun eleve.</td></tr>}
+                  {filteredParticipants.map((s, i) => (
                     <tr key={s.id}>
+                      <td style={{ textAlign: "center", fontWeight: 600 }}>{i + 1}</td>
                       <td><strong>{s.matricule}</strong></td>
-                      <td>{s.prenom} {s.nom}</td>
+                      <td>{s.nom}</td>
+                      <td>{s.prenom}</td>
+                      <td>{s.classe_nom || "-"}</td>
+                      <td>{s.salle_nom || "-"}</td>
                       <td style={{ color: "var(--ok)" }}>{fmt(s.paye)} {selProgram.monnaie}</td>
                       <td style={{ color: s.restant > 0 ? "var(--err)" : "var(--ok)", fontWeight: 700 }}>{fmt(s.restant)} {selProgram.monnaie}</td>
                       <td>{statutBadge(s.statut)}</td>
@@ -330,7 +312,7 @@ export default function Programs() {
                 </tbody>
               </table>
             </div>
-            <p style={{ fontSize: "12px", color: "var(--text-dim)", marginTop: "12px" }}>Consultation seule - l'encaissement se fait depuis le poste local (.exe).</p>
+            <p style={{ fontSize: "12px", color: "var(--text-dim)", marginTop: "12px" }}>Consultation seule : l'encaissement se fait a la Caisse, onglet Programmes.</p>
           </>
         )}
 

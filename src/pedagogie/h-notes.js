@@ -36,7 +36,8 @@ async function anneeDeClasse(store, classId) {
 
 export { elevesDeClasse, anneeDeClasse };
 
-export async function calculerBulletin(store, outils, classId, periodRef) {
+// roomId (facultatif) : bulletin d'une seule salle de la classe ; le rang est alors calcule parmi les eleves de cette salle
+export async function calculerBulletin(store, outils, classId, periodRef, roomId) {
   const { annee: yearId } = await anneeDeClasse(store, classId);
   const P = await outils.parametresPedagogie(yearId);
   const base = Number(P.base) > 0 ? Number(P.base) : 10;
@@ -59,7 +60,14 @@ export async function calculerBulletin(store, outils, classId, periodRef) {
   const orphelines = matieres.filter((m) => !m.cat_id || !idsCat.has(m.cat_id));
   if (orphelines.length) categories.push({ key: "c0", id: 0, nom: "Sans categorie", poids: 1, matieres: orphelines.map((m) => ({ id: m.id, nom: m.nom, coefficient: m.coefficient })) });
   categories.forEach((k) => { k.max_total = k.matieres.reduce((a, m) => a + (m.coefficient || 0), 0); });
-  const eleves = (await elevesDeClasse(store, classId)).map((s) => ({ id: s.id, nom: s.nom, prenom: s.prenom }));
+  // salles de la classe : la salle demandee doit en faire partie ; chaque eleve garde le nom de sa salle (colonne et PDF)
+  const sallesClasse = await store.lire("rooms", { eq: { class_uuid: classId }, ...V });
+  const nomSalle = Object.fromEntries(sallesClasse.map((r) => [r.id, r.nom]));
+  if (roomId && !nomSalle[roomId]) throw new Erreur(400, "Cette salle n'existe pas dans cette classe.");
+  const affectations = sallesClasse.length ? await store.lire("assignments", { cols: "student_uuid, room_uuid", eq: { class_uuid: classId }, ...V }) : [];
+  const salleDe = {};
+  for (const a of affectations) if (a.room_uuid && nomSalle[a.room_uuid] && !salleDe[a.student_uuid]) salleDe[a.student_uuid] = nomSalle[a.room_uuid];
+  const eleves = (await elevesDeClasse(store, classId, roomId || null)).map((s) => ({ id: s.id, nom: s.nom, prenom: s.prenom, salle: salleDe[s.id] || null }));
 
   const index = {};
   if (prises.length && matieres.length) {
@@ -136,7 +144,12 @@ export async function calculerBulletin(store, outils, classId, periodRef) {
   }
   const classes = eleves.filter((e) => e.moyenne !== null).sort((a, b) => b.moyenne - a.moyenne);
   classes.forEach((e, i) => { e.rang = i > 0 && classes[i - 1].moyenne === e.moyenne ? classes[i - 1].rang : i + 1; });
-  return { base, parametres: P, controle_general: estCG, periodes_prises: prises.length, categories, max_total: categories.reduce((a, k) => a + k.max_total, 0), matieres_sans_categorie: orphelines.length, eleves };
+  return {
+    base, parametres: P, controle_general: estCG, periodes_prises: prises.length, categories, max_total: categories.reduce((a, k) => a + k.max_total, 0), matieres_sans_categorie: orphelines.length, eleves,
+    salle: roomId ? { id: roomId, nom: nomSalle[roomId] } : null,
+    a_salles: sallesClasse.length > 0,
+    sans_salle: sallesClasse.length > 0 && !roomId ? eleves.filter((e) => !e.salle).length : 0
+  };
 }
 
 export function enregistrerNotes(app) {
@@ -282,7 +295,7 @@ export function enregistrerNotes(app) {
   });
 
   // ================= bulletin =================
-  app.get("/api/notes/bulletin", async ({ query }, { store, outils }) => calculerBulletin(store, outils, query.class_id, query.period_id));
+  app.get("/api/notes/bulletin", async ({ query }, { store, outils }) => calculerBulletin(store, outils, query.class_id, query.period_id, query.room_id || null));
 
   // ================= format d'impression du bulletin =================
   const IMP = { format: "a5", largeur_mm: 148, hauteur_mm: 210, orientation: "portrait", marge_mm: 8, afficher_logo: 1 };

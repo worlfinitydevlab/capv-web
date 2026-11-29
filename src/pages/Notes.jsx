@@ -63,24 +63,35 @@ export default function Notes() {
 }
 
 /* -------- sélection année / classe (commun) -------- */
-function useAnneeClasse() {
+function useAnneeClasse(avecSalles) {
   const { currentYear, years } = useYear();
   const [anneeId, setAnneeId] = useState("");
   const [classes, setClasses] = useState([]);
   const [classeId, setClasseId] = useState("");
+  const [salleId, setSalleId] = useState("");
+  const [sallesParClasse, setSallesParClasse] = useState({});
   const [periodes, setPeriodes] = useState([]);
   const [periodeId, setPeriodeId] = useState("");
   useEffect(() => { if (!anneeId && currentYear) setAnneeId(String(currentYear.id)); }, [currentYear]);
   useEffect(() => {
-    setClasses([]); setClasseId(""); setPeriodes([]); setPeriodeId("");
+    setClasses([]); setClasseId(""); setSalleId(""); setSallesParClasse({}); setPeriodes([]); setPeriodeId("");
     if (!anneeId) return;
     fetch("/api/classes-par-annee?year=" + anneeId).then((r) => r.json()).then((d) => setClasses(Array.isArray(d) ? d : [])).catch(() => {});
     api("/api/periodes?year=" + anneeId).then(setPeriodes).catch(() => {});
+    // salles de chaque classe (seulement pour l'ecran qui propose le choix d'une salle)
+    if (avecSalles) {
+      api("/api/saisie/structure?year=" + anneeId).then((d) => {
+        const m = {};
+        ((d && d.sections) || []).forEach((sec) => sec.classes.forEach((c) => { m[c.id] = c.rooms || []; }));
+        setSallesParClasse(m);
+      }).catch(() => {});
+    }
   }, [anneeId]);
-  return { years, anneeId, setAnneeId, classes, classeId, setClasseId, periodes, periodeId, setPeriodeId, rechargerPeriodes: () => api("/api/periodes?year=" + anneeId).then(setPeriodes).catch(() => {}) };
+  const choisirClasse = (v) => { setClasseId(v); setSalleId(""); };
+  return { years, anneeId, setAnneeId, classes, classeId, setClasseId: choisirClasse, salles: sallesParClasse[classeId] || [], salleId, setSalleId, periodes, periodeId, setPeriodeId, rechargerPeriodes: () => api("/api/periodes?year=" + anneeId).then(setPeriodes).catch(() => {}) };
 }
 
-function Selecteurs({ s, avecPeriode, avecCG }) {
+function Selecteurs({ s, avecPeriode, avecCG, avecSalle }) {
   return (
     <div className="form-row">
       <div className="form-group">
@@ -97,6 +108,15 @@ function Selecteurs({ s, avecPeriode, avecCG }) {
           {s.classes.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}
         </select>
       </div>
+      {avecSalle && (
+        <div className="form-group">
+          <label>{"Salle (facultatif)"}</label>
+          <select value={s.salleId} onChange={(e) => s.setSalleId(e.target.value)} disabled={!s.classeId || !s.salles.length}>
+            <option value="">{"Toute la classe"}</option>
+            {s.salles.map((r) => <option key={r.id} value={r.id}>{r.nom}</option>)}
+          </select>
+        </div>
+      )}
       {avecPeriode && (
         <div className="form-group">
           <label>{"Période"}</label>
@@ -606,7 +626,7 @@ function ouvrirImpression(titre, corps, cfg, settings, options) {
 const f2 = (v) => (v === null || v === undefined ? "-" : (Math.round(Number(v) * 100) / 100).toString().replace(".", ","));
 
 function Releve({ executer }) {
-  const s = useAnneeClasse();
+  const s = useAnneeClasse(true);
   const { settings } = useSettings();
   const [data, setData] = useState(null);
   const [imp, setImp] = useState(IMP_DEFAUT);
@@ -615,10 +635,16 @@ function Releve({ executer }) {
   useEffect(() => {
     setData(null);
     if (!s.classeId || !s.periodeId) return;
-    executer(async () => { setData(await api("/api/notes/bulletin?class_id=" + s.classeId + "&period_id=" + s.periodeId)); });
-  }, [s.classeId, s.periodeId]);
+    let annule = false; // une reponse tardive d'un ancien choix ne remplace jamais le choix actuel
+    executer(async () => {
+      const d = await api("/api/notes/bulletin?class_id=" + s.classeId + "&period_id=" + s.periodeId + (s.salleId ? "&room_id=" + s.salleId : ""));
+      if (!annule) setData(d);
+    });
+    return () => { annule = true; };
+  }, [s.classeId, s.periodeId, s.salleId]);
 
   const contexte = () => ({
+    salle: (s.salles.find((r) => String(r.id) === String(s.salleId)) || {}).nom || "",
     classe: (s.classes.find((c) => String(c.id) === String(s.classeId)) || {}).nom || "",
     periode: s.periodeId === "cg" ? "Contrôle général" : (s.periodes.find((p) => String(p.id) === String(s.periodeId)) || {}).nom || "",
     annee: ((s.years || []).find((y) => String(y.id) === String(s.anneeId)) || {}).nom || ""
@@ -627,12 +653,13 @@ function Releve({ executer }) {
   const imprimerClasse = () => {
     if (!data) return;
     const c = contexte();
-    const ligne1 = '<th rowspan="2">Rang</th><th rowspan="2">Élève</th>' + data.categories.map((k) => '<th colspan="' + (k.matieres.length + 2) + '">' + esc(k.nom) + "</th>").join("") + '<th colspan="2">Général</th>';
+    const colSalle = data.a_salles && !data.salle; // classe a salles, toutes les salles a la fois : une colonne indique la salle de chaque eleve
+    const ligne1 = '<th rowspan="2">Rang</th><th rowspan="2">Élève</th>' + (colSalle ? '<th rowspan="2">Salle</th>' : "") + data.categories.map((k) => '<th colspan="' + (k.matieres.length + 2) + '">' + esc(k.nom) + "</th>").join("") + '<th colspan="2">Général</th>';
     const ligne2 = data.categories.map((k) => k.matieres.map((m) => "<th>" + esc(m.nom) + "<br><small>/" + esc(m.coefficient) + "</small></th>").join("") + "<th>Total<br><small>/" + esc(k.max_total) + "</small></th><th>Moy.<br><small>/" + data.base + "</small></th>").join("") + "<th>Total<br><small>/" + esc(data.max_total) + "</small></th><th>Moy.<br><small>/" + data.base + "</small></th>";
-    const corps = data.eleves.map((e) => "<tr><td>" + esc(e.rang || "-") + "</td><td style='text-align:left'>" + esc(e.nom + " " + (e.prenom || "")) + "</td>" +
+    const corps = data.eleves.map((e) => "<tr><td>" + esc(e.rang || "-") + "</td><td style='text-align:left'>" + esc(e.nom + " " + (e.prenom || "")) + "</td>" + (colSalle ? "<td>" + esc(e.salle || "-") + "</td>" : "") +
       data.categories.map((k) => k.matieres.map((m) => "<td>" + f2(e.points[m.id]) + "</td>").join("") + "<td><b>" + f2(e.cats[k.key].total) + "</b></td><td><b>" + f2(e.cats[k.key].moyenne) + "</b></td>").join("") +
       "<td><b>" + f2(e.total) + "</b></td><td><b>" + f2(e.moyenne) + "</b></td></tr>").join("");
-    ouvrirImpression("Bulletin de classe", "<h3>Bulletin de classe — " + esc(c.classe) + "</h3><p>" + esc(c.annee) + " — " + esc(c.periode) + (data.controle_general ? " (valeur calculée automatiquement)" : "") + "</p><table><tr>" + ligne1 + "</tr><tr>" + ligne2 + "</tr>" + corps + "</table>", imp, settings, { paysageA4: true });
+    ouvrirImpression("Bulletin de classe", "<h3>Bulletin de classe — " + esc(c.classe) + (c.salle ? " — " + esc(c.salle) : "") + "</h3><p>" + esc(c.annee) + " — " + esc(c.periode) + (data.controle_general ? " (valeur calculée automatiquement)" : "") + "</p><table><tr>" + ligne1 + "</tr><tr>" + ligne2 + "</tr>" + corps + "</table>", imp, settings, { paysageA4: true });
   };
 
     const sortiePdf = async (liste, telecharger, eleveUnique) => {
@@ -664,19 +691,24 @@ function Releve({ executer }) {
 
   return (
     <>
-      <div style={carte}><Selecteurs s={s} avecPeriode avecCG /></div>
+      <div style={carte}><Selecteurs s={s} avecPeriode avecCG avecSalle /></div>
       {data && (
         <div style={carte}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px", gap: "10px", flexWrap: "wrap" }}>
             <span style={{ fontSize: "13px", color: "var(--text-dim)" }}>{(data.controle_general ? "Contrôle général : valeur calculée (" + (data.parametres.ponderation_periodes ? "moyenne pondérée" : "moyenne simple") + " des " + data.periodes_prises + " période(s), notes manquantes " + (data.parametres.note_manquante === "zero" ? "comptées pour zéro" : "ignorées") + "). " : "") + "Chaque matière est notée sur son coefficient (note maximale). Moyenne générale : " + (data.parametres.mode_moyenne_generale === "moyenne_categories" ? "moyenne pondérée des catégories" : "total des points ÷ maximum") + ", sur " + data.base + "."}</span>
-            <span style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}><button className="btn-gray-cancel btn-sm" onClick={telechargerTous}>{"Tous les bulletins (PDF)"}</button><button className="btn-gray-cancel btn-sm" onClick={imprimerClasse}>{"Imprimer le bulletin de classe"}</button></span>
+            <span style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}><button className="btn-gray-cancel btn-sm" onClick={telechargerTous}>{data.salle ? "Tous les bulletins de la salle (PDF)" : "Tous les bulletins (PDF)"}</button><button className="btn-gray-cancel btn-sm" onClick={imprimerClasse}>{data.salle ? "Imprimer le bulletin de la salle" : "Imprimer le bulletin de classe"}</button></span>
           </div>
+          <div data-testid="bulletin-portee" style={{ fontSize: "13px", marginBottom: "8px" }}>
+            <strong>{contexte().classe + (data.salle ? " — " + data.salle.nom : "")}</strong>{" : " + data.eleves.length + (data.eleves.length > 1 ? " élèves" : " élève") + (data.salle ? ". Le rang est calculé parmi les élèves de cette salle." : "")}
+          </div>
+          {data.sans_salle > 0 && <div data-testid="bulletin-sans-salle" style={{ color: "var(--gold, #c90)", fontSize: "13px", marginBottom: "8px" }}>{data.sans_salle + (data.sans_salle > 1 ? " élèves de cette classe n'ont pas de salle" : " élève de cette classe n'a pas de salle") + " : ils n'apparaissent dans aucune salle (à placer dans Assignations)."}</div>}
           {data.matieres_sans_categorie > 0 && <div style={{ color: "var(--gold, #c90)", fontSize: "13px", marginBottom: "8px" }}>{data.matieres_sans_categorie + " matière(s) sans catégorie sont regroupées sous « Sans catégorie » (choisis leur catégorie dans Matières & Enseignants → Affectation par classe)."}</div>}
           <div className="table-card" style={{ overflowX: "auto" }}>
             <table className="data-table">
               <thead>
                 <tr>
                   <th rowSpan={2}>Rang</th><th rowSpan={2}>{"Élève"}</th>
+                  {data.a_salles && !data.salle && <th rowSpan={2}>Salle</th>}
                   {data.categories.map((k) => <th key={k.key} colSpan={k.matieres.length + 2}>{k.nom}</th>)}
                   <th colSpan={2}>{"Général"}</th><th rowSpan={2}></th>
                 </tr>
@@ -697,6 +729,7 @@ function Releve({ executer }) {
                   <tr key={e.id}>
                     <td>{e.rang || "-"}</td>
                     <td>{e.nom + " " + (e.prenom || "")}</td>
+                    {data.a_salles && !data.salle && <td>{e.salle || "-"}</td>}
                     {data.categories.map((k) => (
                       <React.Fragment key={k.key}>
                         {k.matieres.map((m) => <td key={m.id}>{f2(e.points[m.id])}</td>)}

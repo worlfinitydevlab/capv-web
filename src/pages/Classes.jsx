@@ -7,6 +7,7 @@ import { verifierSection, verifierClasse, verifierSalle, demanderDoublon } from 
 import StudentProfile from "../components/StudentProfile.jsx";
 import RetraitAssignation from "../components/RetraitAssignation.jsx";
 import CopierStructure from "../components/CopierStructure.jsx";
+import { chargerEffectifs, libelleEffectif } from "../effectifsStructure.js";
 import { useAccesPour } from "../accesSpecial/accesSpecialStore.js";
 import ConfirmationAccesSpecial from "../accesSpecial/ConfirmationAccesSpecial.jsx";
 
@@ -75,6 +76,7 @@ const changerModeEleves = (m) => { setModeEleves(m); try { localStorage.setItem(
   const [retrait, setRetrait] = useState(null);
   const [copieOuverte, setCopieOuverte] = useState(false);
   const [infoSalle, setInfoSalle] = useState("");
+  const [effectifs, setEffectifs] = useState(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [mNom, setMNom] = useState("");
@@ -106,20 +108,28 @@ const changerModeEleves = (m) => { setModeEleves(m); try { localStorage.setItem(
     return { ok: true };
   };
 
+  // Effectifs : jamais bloquant ; si la lecture echoue, la page marche comme avant, sans les chiffres.
+  const majEffectifs = async (y) => {
+    if (!y) return;
+    try { setEffectifs(await chargerEffectifs(getAuthedClient(token), y)); } catch (e) { /* les effectifs sont un plus */ }
+  };
   const loadSections = async (y) => {
     if (!y) return;
+    majEffectifs(y);
     const supabase = getAuthedClient(token);
     const { data, error: e } = await supabase.from("sections").select("*").eq("academic_year_uuid", y.id).is("deleted_at", null).order("nom");
     if (e) { setError(e.message); return; }
     setSections(await trierSectionsParOrdre(supabase, data || [], y));
   };
   const loadClasses = async (section) => {
+    majEffectifs(year);
     const supabase = getAuthedClient(token);
     const { data, error: e } = await supabase.from("classes").select("*").eq("section_uuid", section.id).is("deleted_at", null).order("nom");
     if (e) { setError(e.message); return; }
     setClasses(await trierParOrdre(supabase, data || []));
   };
   const loadRooms = async (cls) => {
+    majEffectifs(year);
     const supabase = getAuthedClient(token);
     const { data, error: e } = await supabase.from("rooms").select("*").eq("class_uuid", cls.id).is("deleted_at", null).order("nom");
     if (e) { setError(e.message); return; }
@@ -132,7 +142,7 @@ qa = room.virtuelle ? qa.eq("class_uuid", selClass.id).is("room_uuid", null).eq(
 const { data: assigns } = await qa;
     const ids = (assigns || []).map((a) => a.student_uuid);
     if (ids.length === 0) { setRoomStudents([]); return; }
-    const { data } = await supabase.from("students").select("id, matricule, nom, prenom, photo, sexe").in("id", ids).order("nom");
+    const { data } = await supabase.from("students").select("id, matricule, nom, prenom, photo, sexe").in("id", ids).is("deleted_at", null).order("nom");
     setRoomStudents(data || []);
   };
   const loadFees = async (cls) => {
@@ -146,6 +156,7 @@ const { data: assigns } = await qa;
     const init = async () => {
       setLoading(true);
       setError("");
+      setEffectifs(null);
       if (year) await loadSections(year);
       setLoading(false);
     };
@@ -292,6 +303,17 @@ if (!e && premiereSalle && nouvelleSalle) {
   };
 
   const fmt = (n) => Number(n || 0).toLocaleString();
+  const pastille = (n) => (effectifs ? <span className={"badge " + (n > 0 ? "badge-blue" : "badge-gray")} style={{ fontSize: "13px" }} data-testid="effectif">{libelleEffectif(n)}</span> : null);
+  let ligneEffectif = "";
+  if (effectifs) {
+    if (view === "sections") ligneEffectif = "Effectif de l'établissement : " + libelleEffectif(effectifs.total);
+    else if (view === "classes" && selSection) ligneEffectif = "Section " + selSection.nom + " : " + libelleEffectif(effectifs.sections[selSection.id] || 0);
+    else if (view === "rooms" && selClass) {
+      const sans = effectifs.sansSalle[selClass.id] || 0;
+      const aDesSalles = rooms.some((x) => !x.virtuelle);
+      ligneEffectif = "Classe " + selClass.nom + " : " + libelleEffectif(effectifs.classes[selClass.id] || 0) + (aDesSalles && sans > 0 ? " (dont " + sans + " sans salle)" : "");
+    }
+  }
   const addLabel = view === "sections" ? "+ Nouvelle section" : view === "classes" ? "+ Nouvelle classe" : view === "rooms" ? "+ Nouvelle salle" : null;
   const modalTitle = view === "sections" ? "Nouvelle section" : view === "classes" ? "Nouvelle classe" : "Nouvelle salle";
   const nomPlaceholder = view === "sections" ? "Ex: Fondamentale" : view === "classes" ? "Ex: 7 AF" : "Ex: Salle A";
@@ -311,6 +333,7 @@ if (!e && premiereSalle && nouvelleSalle) {
         <div>
           <h1 className="page-title">Classes & Sections</h1>
           <p className="page-subtitle">Annee {year.nom}</p>
+          {ligneEffectif && <p className="page-subtitle" style={{ fontWeight: 700, color: "var(--navy)" }} data-testid="effectif-vue">{ligneEffectif}</p>}
         </div>
         <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
           {view === "sections" && dStructure.creer && <button className="btn-blue btn-sm" style={{ fontSize: "14px", padding: "11px 18px", borderRadius: "11px" }} onClick={() => setCopieOuverte(true)}>Copier la structure d'une autre année</button>}
@@ -339,6 +362,7 @@ if (!e && premiereSalle && nouvelleSalle) {
               {(dStructure.annuler || accesStructure) && <button className="folder-del" onClick={(e) => requestDelSection(s, e)}>x</button>}
               <div className="folder-icon folder-section">SEC</div>
               <div className="folder-name">{s.nom}</div>
+              {pastille(effectifs ? (effectifs.sections[s.id] || 0) : 0)}
               {s.description && <div className="folder-desc">{s.description}</div>}
             </div>
           ))}
@@ -349,6 +373,7 @@ if (!e && premiereSalle && nouvelleSalle) {
               {(dStructure.annuler || accesStructure) && <button className="folder-del" onClick={(e) => requestDelClass(c, e)}>x</button>}
               <div className="folder-icon folder-class">CLS</div>
               <div className="folder-name">{c.nom}</div>
+              {pastille(effectifs ? (effectifs.classes[c.id] || 0) : 0)}
               {c.description && <div className="folder-desc">{c.description}</div>}
               {dFrais.voir && <button className="folder-fees-btn" onClick={(e) => openFees(c, e)}>Gerer les frais</button>}
             </div>
@@ -360,6 +385,7 @@ if (!e && premiereSalle && nouvelleSalle) {
               {!r.virtuelle && dStructure.annuler && <button className="folder-del" onClick={(e) => deleteRoom(r, e)}>x</button>}
               <div className="folder-icon folder-room">SAL</div>
               <div className="folder-name">{r.nom}</div>
+              {pastille(effectifs ? (r.virtuelle ? (effectifs.sansSalle[selClass.id] || 0) : (effectifs.salles[r.id] || 0)) : 0)}
               {r.description && <div className="folder-desc">{r.description}</div>}
             </div>
           ))}
@@ -479,6 +505,7 @@ if (!e && premiereSalle && nouvelleSalle) {
             setRetrait(null);
             setInfoSalle(c.nom_complet + (r && r.dejaRetire ? " n'était déjà plus dans cette salle." : " a été retiré(e) de " + (c.salle_nom || c.classe_nom) + ". Il apparaît maintenant dans « À assigner » du module Assignations."));
             if (selRoom) loadRoomStudents(selRoom);
+            majEffectifs(year);
           }}
         />
       )}
