@@ -4,6 +4,7 @@ import { getAuthedClient } from "../supabaseClient.js";
 import { useYear } from "../YearContext.jsx";
 import { useSettings } from "../SettingsContext.jsx";
 import { useDevice } from "../DeviceContext.jsx";
+import { useCodesCaissiers } from "../codesCaissiers.js";
 import { useDroit } from "../PermissionsContext.jsx";
 import { printUnifiedReceipt, buildUnifiedReceiptHTML, downloadUnifiedReceiptPDF, waitForImages, caissierDuRecu } from "../receiptTemplate.js";
 import { jsPDF } from "jspdf";
@@ -16,6 +17,7 @@ import { genererEcritureEncaissement, genererEcritureAutomatique, getSousCaisseC
 
 export default function Cashier() {
   const { token, user } = useAuth();
+  const codesCaissiers = useCodesCaissiers(token);
   const { currentYear } = useYear();
   const { settings } = useSettings();
   const { hasCapability, loaded: deviceLoaded, label: deviceLabel } = useDevice();
@@ -539,7 +541,7 @@ export default function Cashier() {
     ],
     montant: p.montant, monnaie: p.monnaie,
     montant_label: "Montant paye",
-    code_caissier: caissierDuRecu(p),
+    code_caissier: caissierDuRecu(p, codesCaissiers),
     created_at: p.created_at,
     statut_annule: p.statut === "annule",
     montant_recu: p.montant_recu,

@@ -422,13 +422,14 @@ export default function Users() {
 
       <div className="table-card" style={{ marginBottom: "26px" }}>
         <table className="data-table">
-          <thead><tr><th>Identifiant</th><th>Nom complet</th><th>Role</th><th>Statut</th>{liensSujets.visible && <th>Enseignant lié</th>}<th>Actions</th></tr></thead>
+          <thead><tr><th>Identifiant</th><th>Nom complet</th><th>Role</th><th>Code caissier</th><th>Statut</th>{liensSujets.visible && <th>Enseignant lié</th>}<th>Actions</th></tr></thead>
           <tbody>
             {users.map((u) => (
               <tr key={u.id}>
                 <td><strong>{u.username}</strong></td>
                 <td>{u.nom_complet}</td>
                 <td>{u.role_nom}</td>
+                <td>{u.code_caissier ? <strong>{u.code_caissier}</strong> : <span style={{ color: "var(--text-soft)" }}>-</span>}</td>
                 <td><span className={"badge " + (u.statut === "actif" ? "badge-ok" : "badge-gray")}>{u.statut === "actif" ? "Actif" : "Inactif"}</span></td>
                 {liensSujets.visible && <td><CelluleEnseignant liens={liensSujets} username={u.username} /></td>}
                 <td>

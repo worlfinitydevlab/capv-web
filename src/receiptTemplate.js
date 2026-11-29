@@ -30,12 +30,14 @@ function getFormatDimensions(settings) {
 //   created_at, statut_annule (optionnel) // created_at : date ISO ou date-heure ; imprime "29/11/2026 a 08:24" (voir dateHeureRecu)
 // }
 
-// Caissier imprime sur le recu : celui qui a ENREGISTRE l'operation, garde avec la ligne en base
-// (code_caissier si la ligne en a un, sinon nom_caissier, sinon caissier pour les decaissements).
-// Jamais l'utilisateur connecte : un recu rouvert par quelqu'un d'autre garde son caissier d'origine.
-export function caissierDuRecu(p) {
+// Caissier imprime sur le recu : celui qui a ENREGISTRE l'operation, jamais l'utilisateur connecte
+// (un recu rouvert par quelqu'un d'autre garde son caissier d'origine). Ordre : code_caissier de la ligne ;
+// sinon le CODE du caissier (fiche utilisateur, retrouve par user_uuid : codes = { user_uuid: "C01" }, voir useCodesCaissiers) ;
+// sinon son nom (nom_caissier, ou caissier pour les decaissements) ; sinon "-".
+export function caissierDuRecu(p, codes) {
   if (!p) return "-";
-  const v = [p.code_caissier, p.nom_caissier, p.caissier].find((x) => x != null && String(x).trim() !== "");
+  const code = codes && p.user_uuid ? codes[p.user_uuid] : null;
+  const v = [p.code_caissier, code, p.nom_caissier, p.caissier].find((x) => x != null && String(x).trim() !== "");
   return v == null ? "-" : String(v).trim().replace(/\s+/g, " ");
 }
 

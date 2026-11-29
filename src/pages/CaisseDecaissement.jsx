@@ -5,9 +5,11 @@ import { useSettings } from "../SettingsContext.jsx";
 import { useYear } from "../YearContext.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
 import { printUnifiedReceipt, downloadUnifiedReceiptPDF, caissierDuRecu } from "../receiptTemplate.js";
+import { useCodesCaissiers } from "../codesCaissiers.js";
 
 export default function CaisseDecaissement() {
   const { token, user } = useAuth();
+  const codesCaissiers = useCodesCaissiers(token);
   const { settings } = useSettings();
   const { currentYear } = useYear();
   const dDec = useDroit("caisse_decaissement");
@@ -67,7 +69,7 @@ export default function CaisseDecaissement() {
     (sales || []).filter((s) => isToday(s.date_emission)).forEach((s) => mouvements.push({ ref: s.receipt_number, heure: s.date_emission, type: "Vente magasin", entree: s.montant_total, sortie: 0 }));
     (miscs || []).filter((p) => isToday(p.created_at)).forEach((p) => mouvements.push({ ref: p.receipt_number, heure: p.created_at, type: "Frais divers", entree: p.montant, sortie: 0 }));
     (progs || []).filter((p) => isToday(p.created_at)).forEach((p) => mouvements.push({ ref: p.receipt_number, heure: p.created_at, type: "Programme", entree: p.montant, sortie: 0 }));
-    decsToday.forEach((d) => mouvements.push({ ref: d.numero, heure: d.created_at, type: "Decaissement", entree: 0, sortie: d.montant, monnaie: d.monnaie, beneficiaire: d.beneficiaire, motif: d.motif, code_caissier: d.caissier }));
+    decsToday.forEach((d) => mouvements.push({ ref: d.numero, heure: d.created_at, type: "Decaissement", entree: 0, sortie: d.montant, monnaie: d.monnaie, beneficiaire: d.beneficiaire, motif: d.motif, caissier: d.caissier, user_uuid: d.user_uuid }));
     mouvements.sort((a, b) => new Date(a.heure) - new Date(b.heure));
     let running = 0;
     for (const m of mouvements) { running += m.entree - m.sortie; m.solde = running; }
@@ -92,7 +94,7 @@ export default function CaisseDecaissement() {
     ],
     montant: rec.montant, monnaie: rec.monnaie || "HTG",
     montant_label: "Montant",
-    code_caissier: caissierDuRecu(rec),
+    code_caissier: caissierDuRecu(rec, codesCaissiers),
     created_at: rec.created_at || rec.date,
     note: "Statut : en attente de finalisation"
   });
@@ -244,7 +246,7 @@ export default function CaisseDecaissement() {
                   <td style={{ color: "var(--ok)" }}>{m.entree > 0 ? fmt(m.entree) : "-"}</td>
                   <td style={{ color: "var(--err)" }}>{m.sortie > 0 ? fmt(m.sortie) : "-"}</td>
                   <td><strong>{fmt(m.solde)}</strong></td>
-                  <td>{m.type === "Decaissement" && <div style={{ display: "flex", gap: "6px" }}><button className="btn-sm btn-blue" onClick={() => printUnifiedReceipt(toReceiptRec({ numero: m.ref, beneficiaire: m.beneficiaire, motif: m.motif, date: m.heure, code_caissier: m.code_caissier, montant: m.sortie, monnaie: m.monnaie }), settings)}>Recu</button><button className="btn-sm btn-primary" onClick={() => downloadUnifiedReceiptPDF(toReceiptRec({ numero: m.ref, beneficiaire: m.beneficiaire, motif: m.motif, date: m.heure, code_caissier: m.code_caissier, montant: m.sortie, monnaie: m.monnaie }), settings)}>PDF</button></div>}</td>
+                  <td>{m.type === "Decaissement" && <div style={{ display: "flex", gap: "6px" }}><button className="btn-sm btn-blue" onClick={() => printUnifiedReceipt(toReceiptRec({ numero: m.ref, beneficiaire: m.beneficiaire, motif: m.motif, date: m.heure, caissier: m.caissier, user_uuid: m.user_uuid, montant: m.sortie, monnaie: m.monnaie }), settings)}>Recu</button><button className="btn-sm btn-primary" onClick={() => downloadUnifiedReceiptPDF(toReceiptRec({ numero: m.ref, beneficiaire: m.beneficiaire, motif: m.motif, date: m.heure, caissier: m.caissier, user_uuid: m.user_uuid, montant: m.sortie, monnaie: m.monnaie }), settings)}>PDF</button></div>}</td>
                 </tr>
               ))}
             </tbody>

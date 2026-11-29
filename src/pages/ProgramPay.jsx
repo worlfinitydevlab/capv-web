@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { useCodesCaissiers } from "../codesCaissiers.js";
 import { useYear } from "../YearContext.jsx";
 import { useSettings } from "../SettingsContext.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
@@ -13,6 +14,7 @@ import FiltresEleves from "../components/FiltresEleves.jsx";
 
 export default function ProgramPay({ activeSession }) {
   const { token, user } = useAuth();
+  const codesCaissiers = useCodesCaissiers(token);
   const dProg = useDroit("caisse_programmes");
   const { currentYear } = useYear();
   const { settings } = useSettings();
@@ -59,7 +61,7 @@ export default function ProgramPay({ activeSession }) {
     ],
     montant: p.montant, monnaie: p.monnaie,
     montant_label: "Montant paye",
-    code_caissier: caissierDuRecu(p),
+    code_caissier: caissierDuRecu(p, codesCaissiers),
     created_at: p.created_at,
     statut_annule: p.statut === "annule",
     montant_recu: p.montant_recu,
