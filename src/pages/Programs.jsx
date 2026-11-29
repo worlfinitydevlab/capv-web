@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
@@ -8,6 +8,12 @@ import { lireOrdre } from "../passageAnnee.js";
 import { computeParticipants, lignesProgramme, appliquerFiltres, anneesNecessaires, FILTRE_VIDE } from "../programmeEleves.js";
 import FiltresEleves from "../components/FiltresEleves.jsx";
 
+
+// Garde anti-doublon a la creation : deux programmes sont "identiques" quand ils ont le meme nom (majuscules, accents et espaces en trop ignores),
+// la meme annee, le meme cout et la meme monnaie, la meme date, le meme type de cible et les memes classes / salles / eleves choisis.
+const normaliserNom = (v) => String(v == null ? "" : v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+const cleProgramme = (p) => [normaliserNom(p.nom), p.academic_year_uuid || "", String(Number(p.cout) || 0), p.monnaie || "HTG", String(p.date_evenement || "").slice(0, 10), p.cible_type || "etablissement"].join("|");
+const signatureCible = (type, cibles, eleves) => (["section", "classe", "salle"].includes(type) ? cibles.slice().sort().join(",") : type === "liste" ? eleves.slice().sort().join(",") : "");
 
 const EMPTY_FORM = { nom: "", description: "", responsable: "", date_evenement: "", inscription_debut: "", inscription_fin: "", cout: "", monnaie: "HTG", max_participants: "", date_limite_paiement: "", cible_type: "etablissement" };
 
@@ -49,6 +55,8 @@ export default function Programs() {
   const [editConfirmOpen, setEditConfirmOpen] = useState(false);
   const [editPassword, setEditPassword] = useState("");
   const [editError, setEditError] = useState("");
+  const [enregistrement, setEnregistrement] = useState(false);   // grise les boutons pendant l'enregistrement
+  const enCours = useRef(false);                                  // verrou immediat : un 2e clic (meme dans la meme fraction de seconde) est ignore
 
   const load = async () => {
     setLoading(true);
@@ -169,6 +177,7 @@ export default function Programs() {
   };
 
   const requestSubmit = () => {
+    if (enCours.current) return;
     setError("");
     if (!form.nom.trim()) { setError("Le nom est requis"); return; }
     if (!(editingProgram ? dProgrammes.modifier : dProgrammes.creer)) { setError("Tu n'as pas le droit d'enregistrer ici."); return; }
@@ -179,20 +188,49 @@ export default function Programs() {
     }
   };
 
+  // Cherche, dans la base (pas dans l'ecran), un programme identique a celui qu'on va creer
+  const chercherDoublon = async (supabase, payload) => {
+    let q = supabase.from("programs").select("id, nom, cout, monnaie, date_evenement, cible_type, academic_year_uuid, created_at");
+    q = payload.academic_year_uuid ? q.eq("academic_year_uuid", payload.academic_year_uuid) : q.is("academic_year_uuid", null);
+    const { data, error: e } = await q;
+    if (e || !Array.isArray(data)) throw new Error("Impossible de verifier si ce programme existe deja. Reessaie.");
+    const cle = cleProgramme(payload);
+    const memes = data.filter((x) => cleProgramme(x) === cle);
+    if (!memes.length) return null;
+    const ids = memes.map((x) => x.id);
+    const { data: ts, error: e2 } = await supabase.from("program_targets").select("program_uuid, target_type, target_uuid").in("program_uuid", ids);
+    const { data: ss, error: e3 } = await supabase.from("program_students").select("program_uuid, student_uuid").in("program_uuid", ids);
+    if (e2 || e3 || !Array.isArray(ts) || !Array.isArray(ss)) throw new Error("Impossible de verifier si ce programme existe deja. Reessaie.");
+    const voulue = signatureCible(payload.cible_type, selTargets.map((t) => t.type + ":" + t.id), selStudents.map((x) => x.id));
+    return memes.find((m) => signatureCible(m.cible_type, ts.filter((t) => t.program_uuid === m.id).map((t) => t.target_type + ":" + t.target_uuid), ss.filter((x) => x.program_uuid === m.id).map((x) => x.student_uuid)) === voulue) || null;
+  };
+
   const doCreate = async () => {
+    if (enCours.current) return;
+    enCours.current = true; setEnregistrement(true);
     try {
       const supabase = getAuthedClient(token);
-      const { data: prog, error: e } = await supabase.from("programs").insert({ ...buildPayload(), actif: 1 }).select().single();
+      const payload = buildPayload();
+      const doublon = await chercherDoublon(supabase, payload);
+      if (doublon) {
+        const le = doublon.created_at ? new Date(doublon.created_at).toLocaleDateString("fr-FR") : "";
+        setError("Un programme identique existe deja : \"" + doublon.nom + "\"" + (le ? " (cree le " + le + ")" : "") + ". Il n'a pas ete cree une deuxieme fois. Ouvre-le dans la liste, ou change le nom, le cout, la date ou la cible.");
+        return;
+      }
+      const { data: prog, error: e } = await supabase.from("programs").insert({ ...payload, actif: 1 }).select().single();
       if (e) throw e;
       await saveTargetsAndStudents(supabase, prog.id);
       setModalOpen(false);
       load();
     } catch (e) { setError(e.message || "Erreur"); }
+    finally { enCours.current = false; setEnregistrement(false); }
   };
 
   const submitEdit = async () => {
     setEditError("");
     if (!editPassword) { setEditError("Entrez votre mot de passe."); return; }
+    if (enCours.current) return;
+    enCours.current = true; setEnregistrement(true);
     try {
       const r = await fetch(EDGE_FUNCTION_URL, {
         method: "POST",
@@ -210,6 +248,7 @@ export default function Programs() {
       setModalOpen(false);
       load();
     } catch (e) { setEditError(e.message || "Erreur"); }
+    finally { enCours.current = false; setEnregistrement(false); }
   };
 
   const toggleActive = async (p) => {
@@ -478,7 +517,7 @@ export default function Programs() {
 
             <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", marginTop: "8px" }}>
               <button className="btn-gray-cancel btn-sm" onClick={() => setModalOpen(false)}>Annuler</button>
-              <button className="btn-primary" onClick={requestSubmit}>{editingProgram ? "Enregistrer les modifications" : "Creer le programme"}</button>
+              <button className="btn-primary" onClick={requestSubmit} disabled={enregistrement}>{enregistrement ? "Enregistrement..." : editingProgram ? "Enregistrer les modifications" : "Creer le programme"}</button>
             </div>
           </div>
         </div>
@@ -496,7 +535,7 @@ export default function Programs() {
             </div>
             <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
               <button className="btn-gray-cancel btn-sm" onClick={() => setEditConfirmOpen(false)}>Annuler</button>
-              <button className="btn-primary" onClick={submitEdit}>Confirmer la modification</button>
+              <button className="btn-primary" onClick={submitEdit} disabled={enregistrement}>{enregistrement ? "Enregistrement..." : "Confirmer la modification"}</button>
             </div>
           </div>
         </div>
