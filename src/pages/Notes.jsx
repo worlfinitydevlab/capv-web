@@ -1,6 +1,8 @@
 import { TAG_HTML, TAG_HTML_CSS } from "../pdfTag.js";
 import React, { useState, useEffect, useMemo } from "react";
 import { creerBulletinsPdf, chargerLogo, nomFichierBulletin, dimensionsPapier as dimPapierPdf, urlLogoEtab } from "../pedagogie/bulletinPdf.js";
+import { releveClasse } from "../pedagogie/releveClassePdf.js";
+import { motsRecherche, correspond } from "../programmeEleves.js";
 import { useYear as useYear } from "../YearContext.jsx";
 import { authPourAction, definirUtilisateur } from "../pedagogie/confirmAction.js";
 import { useSettings as useSettings } from "../SettingsContext.jsx";
@@ -630,7 +632,9 @@ function Releve({ executer }) {
   const { settings } = useSettings();
   const [data, setData] = useState(null);
   const [imp, setImp] = useState(IMP_DEFAUT);
+  const [recherche, setRecherche] = useState("");
   useEffect(() => { api("/api/pedagogie/impression").then(setImp).catch(() => {}); }, []);
+  useEffect(() => { setRecherche(""); }, [s.classeId]); // une autre classe : on repart d'une recherche vide (changer de periode ou de salle la garde)
 
   useEffect(() => {
     setData(null);
@@ -673,6 +677,17 @@ function Releve({ executer }) {
       else { const url = URL.createObjectURL(doc.output("blob")); if (w) w.location.href = url; else window.open(url, "_blank"); }
     } catch (er) { if (w) w.close(); window.alert("Impossible de creer le PDF : " + ((er && er.message) || er)); }
   };
+  // notes du bulletin de classe en PDF (tous les eleves de la classe ou de la salle, par rang) : impression ou telechargement
+  const notesPdf = async (mode) => {
+    if (!data) return;
+    const c = contexte();
+    try {
+      const r = await releveClasse({ data, classe: c.classe, salle: c.salle, annee: c.annee, periode: c.periode, settings, mode, logoUrl: imp.afficher_logo ? urlLogoEtab(settings) : null });
+      if (!r.ok) window.alert("Le navigateur a bloqué la fenêtre d'impression : autorise les fenêtres pop-up pour ce site, ou utilise « Télécharger les notes (PDF) ».");
+    } catch (er) { window.alert("Impossible de créer le PDF : " + ((er && er.message) || er)); }
+  };
+  const mots = useMemo(() => motsRecherche(recherche), [recherche]);
+  const elevesVisibles = useMemo(() => (!data ? [] : mots.length ? data.eleves.filter((e) => correspond(mots, e)) : data.eleves), [data, mots]);
   const imprimerEleve = (e) => sortiePdf([e], false, e);
   const telechargerEleve = (e) => sortiePdf([e], true, e);
   const telechargerTous = () => sortiePdf(data.eleves, true, null);
@@ -696,10 +711,15 @@ function Releve({ executer }) {
         <div style={carte}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px", gap: "10px", flexWrap: "wrap" }}>
             <span style={{ fontSize: "13px", color: "var(--text-dim)" }}>{(data.controle_general ? "Contrôle général : valeur calculée (" + (data.parametres.ponderation_periodes ? "moyenne pondérée" : "moyenne simple") + " des " + data.periodes_prises + " période(s), notes manquantes " + (data.parametres.note_manquante === "zero" ? "comptées pour zéro" : "ignorées") + "). " : "") + "Chaque matière est notée sur son coefficient (note maximale). Moyenne générale : " + (data.parametres.mode_moyenne_generale === "moyenne_categories" ? "moyenne pondérée des catégories" : "total des points ÷ maximum") + ", sur " + data.base + "."}</span>
-            <span style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}><button className="btn-gray-cancel btn-sm" onClick={telechargerTous}>{data.salle ? "Tous les bulletins de la salle (PDF)" : "Tous les bulletins (PDF)"}</button><button className="btn-gray-cancel btn-sm" onClick={imprimerClasse}>{data.salle ? "Imprimer le bulletin de la salle" : "Imprimer le bulletin de classe"}</button></span>
+            <span style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}><button data-testid="notes-pdf-imprimer" className="btn-gray-cancel btn-sm" onClick={() => notesPdf("print")}>{"Imprimer les notes (PDF)"}</button><button data-testid="notes-pdf-telecharger" className="btn-gray-cancel btn-sm" onClick={() => notesPdf("download")}>{"⬇ Télécharger les notes (PDF)"}</button><button className="btn-gray-cancel btn-sm" onClick={telechargerTous}>{data.salle ? "Tous les bulletins de la salle (PDF)" : "Tous les bulletins (PDF)"}</button><button className="btn-gray-cancel btn-sm" onClick={imprimerClasse}>{data.salle ? "Imprimer le bulletin de la salle" : "Imprimer le bulletin de classe"}</button></span>
           </div>
           <div data-testid="bulletin-portee" style={{ fontSize: "13px", marginBottom: "8px" }}>
             <strong>{contexte().classe + (data.salle ? " — " + data.salle.nom : "")}</strong>{" : " + data.eleves.length + (data.eleves.length > 1 ? " élèves" : " élève") + (data.salle ? ". Le rang est calculé parmi les élèves de cette salle." : "")}
+          </div>
+          <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", margin: "0 0 10px" }}>
+            <input data-testid="recherche-eleve" className="wf-recherche" type="search" value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Rechercher un élève (nom ou prénom)..." aria-label="Rechercher un élève" />
+            {mots.length > 0 && <button type="button" data-testid="recherche-effacer" className="btn-gray-cancel btn-sm" onClick={() => setRecherche("")}>{"Effacer"}</button>}
+            {mots.length > 0 && <span data-testid="recherche-compte" style={{ fontSize: "13px", color: "var(--text-dim)" }}>{elevesVisibles.length + " sur " + data.eleves.length + (data.eleves.length > 1 ? " élèves" : " élève")}</span>}
           </div>
           {data.sans_salle > 0 && <div data-testid="bulletin-sans-salle" style={{ color: "var(--gold, #c90)", fontSize: "13px", marginBottom: "8px" }}>{data.sans_salle + (data.sans_salle > 1 ? " élèves de cette classe n'ont pas de salle" : " élève de cette classe n'a pas de salle") + " : ils n'apparaissent dans aucune salle (à placer dans Assignations)."}</div>}
           {data.matieres_sans_categorie > 0 && <div style={{ color: "var(--gold, #c90)", fontSize: "13px", marginBottom: "8px" }}>{data.matieres_sans_categorie + " matière(s) sans catégorie sont regroupées sous « Sans catégorie » (choisis leur catégorie dans Matières & Enseignants → Affectation par classe)."}</div>}
@@ -725,7 +745,7 @@ function Releve({ executer }) {
                 </tr>
               </thead>
               <tbody>
-                {data.eleves.map((e) => (
+                {elevesVisibles.map((e) => (
                   <tr key={e.id}>
                     <td>{e.rang || "-"}</td>
                     <td>{e.nom + " " + (e.prenom || "")}</td>
@@ -743,6 +763,7 @@ function Releve({ executer }) {
                   </tr>
                 ))}
                 {data.eleves.length === 0 && <tr><td colSpan={99} className="table-empty">{"Aucun élève."}</td></tr>}
+                {data.eleves.length > 0 && elevesVisibles.length === 0 && <tr><td colSpan={99} className="table-empty" data-testid="recherche-vide">{"Aucun élève ne correspond à « " + recherche.trim() + " »."}</td></tr>}
               </tbody>
             </table>
           </div>

@@ -49,16 +49,17 @@ export async function calculerBulletin(store, outils, classId, periodRef, roomId
   const cs = (await store.lire("class_subjects", { eq: { class_uuid: classId }, ...V })).filter((c) => (c.statut || "active") === "active");
   const subs = cs.length ? await store.lire("subjects", { in: { id: [...new Set(cs.map((c) => c.subject_uuid))] }, ...V }) : [];
   const sn = Object.fromEntries(subs.map((s) => [s.id, s.nom]));
-  const matieres = cs.filter((c) => sn[c.subject_uuid]).map((c) => ({ id: c.id, nom: sn[c.subject_uuid], coefficient: Number(c.coefficient), cat_id: c.category_uuid })).sort((a, b) => alpha(a.nom, b.nom));
+  const sc = Object.fromEntries(subs.map((s) => [s.id, s.code || null]));
+  const matieres = cs.filter((c) => sn[c.subject_uuid]).map((c) => ({ id: c.id, nom: sn[c.subject_uuid], code: sc[c.subject_uuid], coefficient: Number(c.coefficient), cat_id: c.category_uuid })).sort((a, b) => alpha(a.nom, b.nom));
   const cats = (await store.lire("subject_categories", V)).sort((a, b) => (a.ordre || 0) - (b.ordre || 0)).map((c) => ({ id: c.id, nom: c.nom, poids: c.poids === null || c.poids === undefined ? 1 : Number(c.poids) }));
   const idsCat = new Set(cats.map((c) => c.id));
   const categories = [];
   for (const c of cats) {
     const ms = matieres.filter((m) => m.cat_id === c.id);
-    if (ms.length) categories.push({ key: "c" + c.id, id: c.id, nom: c.nom, poids: c.poids, matieres: ms.map((m) => ({ id: m.id, nom: m.nom, coefficient: m.coefficient })) });
+    if (ms.length) categories.push({ key: "c" + c.id, id: c.id, nom: c.nom, poids: c.poids, matieres: ms.map((m) => ({ id: m.id, nom: m.nom, code: m.code, coefficient: m.coefficient })) });
   }
   const orphelines = matieres.filter((m) => !m.cat_id || !idsCat.has(m.cat_id));
-  if (orphelines.length) categories.push({ key: "c0", id: 0, nom: "Sans categorie", poids: 1, matieres: orphelines.map((m) => ({ id: m.id, nom: m.nom, coefficient: m.coefficient })) });
+  if (orphelines.length) categories.push({ key: "c0", id: 0, nom: "Sans categorie", poids: 1, matieres: orphelines.map((m) => ({ id: m.id, nom: m.nom, code: m.code, coefficient: m.coefficient })) });
   categories.forEach((k) => { k.max_total = k.matieres.reduce((a, m) => a + (m.coefficient || 0), 0); });
   // salles de la classe : la salle demandee doit en faire partie ; chaque eleve garde le nom de sa salle (colonne et PDF)
   const sallesClasse = await store.lire("rooms", { eq: { class_uuid: classId }, ...V });
