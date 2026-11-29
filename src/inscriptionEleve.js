@@ -4,6 +4,7 @@ import { debutIdentifiant } from "./identifiantEleve.js";
 import { plusBasseQue } from "./classeSouhaitee.js";
 import { cleListe } from "./geographie.js";
 import { analyserTelephone, afficherTelephone } from "./telephone.js";
+import { nettoyerNom } from "./nomsEleves.js";
 // Telephones : indicatif du pays (+509 Haiti par defaut) + numero ; analyse, formatage et liste des pays dans telephone.js
 export { analyserTelephone, afficherTelephone };
 
@@ -81,6 +82,8 @@ export function erreursInscription(f, ctx) {
 export function versBaseInscription(f) {
   const { a_handicap, classe_souhaitee_uuid, date_naissance, pere_connu, mere_connue, ...reste } = f;
   const out = { ...reste };
+  out.nom = nettoyerNom(out.nom);
+  out.prenom = nettoyerNom(out.prenom);
   out.date_naissance = date_naissance || null;
   out.classe_souhaitee_uuid = classe_souhaitee_uuid || null;
   out.departement_naissance = f.departement_naissance ? Number(f.departement_naissance) : null;

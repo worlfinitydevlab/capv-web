@@ -3,6 +3,7 @@
 //   reserve cote serveur (matricule provisoire si le script SQL n'est pas installe), toutes les informations du candidat recopiees sur la fiche eleve.
 //   `examen` (facultatif) = { moyenne, decision: "reussi" | "echoue" } : garde le resultat de l'examen sur l'inscription.
 import { debutIdentifiant, matriculePourNouvelEleve } from "./identifiantEleve.js";
+import { nettoyerNom } from "./nomsEleves.js";
 
 function genererMatricule(nom, prenom, seq) {
   const normalize = (str) => (str || "")
@@ -37,12 +38,12 @@ export async function admettreInscription(supabase, id, par, examen) {
   const telParent = ins.responsable_telephone || ins.pere_telephone || ins.mere_telephone || ins.urgence_telephone || null;
   const ligne = { statut: "actif", modified_by: par || null, date_naissance: ins.date_naissance || null, nom_parent: nomParent, telephone_parent: telParent };
   for (const k of CLES_ELEVE) ligne[k] = ins[k] === undefined || ins[k] === null || ins[k] === "" ? null : ins[k];
-  ligne.nom = ins.nom; ligne.prenom = ins.prenom;
+  ligne.nom = nettoyerNom(ins.nom); ligne.prenom = nettoyerNom(ins.prenom);
   // identifiant normal : le numero d'ordre est reserve sur le serveur (jamais deux fois le meme)
   const { matricule, provisoire } = await matriculePourNouvelEleve(supabase, ligne, async () => {
     const { data: seq, error: eSeq } = await supabase.rpc("next_eleve_seq");
     if (eSeq) throw eSeq;
-    return genererMatricule(ins.nom, ins.prenom, seq);
+    return genererMatricule(nettoyerNom(ins.nom), nettoyerNom(ins.prenom), seq);
   });
   ligne.matricule = matricule;
   const { data: st, error: e1 } = await supabase.from("students").insert(ligne).select("id, matricule").single();

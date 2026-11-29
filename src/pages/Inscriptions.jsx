@@ -14,6 +14,7 @@ import { chargerNomsClasses } from "../classesOrdre.js";
 import { chargerOrdreClasses, classesPermises, classeProposee, plusBasseQue, aideClasseSouhaitee } from "../classeSouhaitee.js";
 import { debutIdentifiant, matriculePourNouvelEleve, nomDepartement, installationIncomplete } from "../identifiantEleve.js";
 import { fusionnerListe } from "../geographie.js";
+import { nettoyerNom, enSaisie } from "../nomsEleves.js";
 import { FORM_VIDE, LIENS_PARENTE, erreursInscription, versBaseInscription, depuisBaseInscription, afficherTelephone } from "../inscriptionEleve.js";
 import ChampTelephone from "../components/ChampTelephone.jsx";
 
@@ -176,7 +177,8 @@ export default function Inscriptions() {
     return () => { actif = false; };
   }, [token]);
 
-  const setField = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const setField = (k, v) => setForm((f) => ({ ...f, [k]: k === "nom" || k === "prenom" ? enSaisie(v) : v }));
+  const nettoyerChamp = (k) => setForm((f) => (f[k] === nettoyerNom(f[k]) ? f : { ...f, [k]: nettoyerNom(f[k]) }));
   const setFields = (o) => setForm((f) => ({ ...f, ...o }));
   const err = (champ) => erreurs.some((x) => x.champ === champ);
 
@@ -235,9 +237,9 @@ export default function Inscriptions() {
       if (editingId) {
         const { error: e } = await supabase.from("inscriptions").update({ ...donnees, modified_by: user ? user.username : null }).eq("id", editingId).eq("statut_inscription", "en_attente_examen");
         if (e) { setError(colonneAbsente(e) ? MESSAGE_SQL : (e.message || "Erreur")); setSaving(false); if (modalRef.current) modalRef.current.scrollTop = 0; return; }
-        setInfo("Le candidat " + form.prenom + " " + form.nom + " a été mis à jour.");
+        setInfo("Le candidat " + nettoyerNom(form.prenom) + " " + nettoyerNom(form.nom) + " a été mis à jour.");
       } else {
-        const dblMsg = await verifierEleve(supabase, form.nom, form.prenom, currentYear ? currentYear.id : null);
+        const dblMsg = await verifierEleve(supabase, nettoyerNom(form.nom), nettoyerNom(form.prenom), currentYear ? currentYear.id : null);
         if (dblMsg && !(await demanderDoublon(dblMsg))) { setSaving(false); return; }
         const { error: e } = await supabase.from("inscriptions").insert({
           ...donnees,
@@ -418,8 +420,8 @@ export default function Inscriptions() {
 
             <h4 style={{ marginBottom: "10px" }}>{"Informations personnelles"}</h4>
             <div className="form-row">
-              <Champ label={"Prénom"} nom="prenom" requis erreur={err("prenom")} value={form.prenom} onChange={(v) => setField("prenom", v)} />
-              <Champ label="Nom" nom="nom" requis erreur={err("nom")} value={form.nom} onChange={(v) => setField("nom", v)} />
+              <Champ label={"Prénom"} nom="prenom" requis erreur={err("prenom")} value={form.prenom} onChange={(v) => setField("prenom", v)} onBlur={() => nettoyerChamp("prenom")} />
+              <Champ label="Nom" nom="nom" requis erreur={err("nom")} value={form.nom} onChange={(v) => setField("nom", v)} onBlur={() => nettoyerChamp("nom")} />
             </div>
             <div className="form-row">
               <Champ label="Date de naissance" type="date" nom="date_naissance" requis erreur={err("date_naissance")} value={form.date_naissance} onChange={(v) => setField("date_naissance", v)} />

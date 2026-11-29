@@ -14,6 +14,7 @@ import ChoixListe from "../components/ChoixListe.jsx";
 import ClassePrecedente from "../components/ClassePrecedente.jsx";
 import { chargerNomsClasses } from "../classesOrdre.js";
 import { fusionnerListe } from "../geographie.js";
+import { nettoyerNom, enSaisie } from "../nomsEleves.js";
 import ChampTelephone from "../components/ChampTelephone.jsx";
 import { afficherTelephone, analyserTelephone } from "../telephone.js";
 
@@ -56,6 +57,8 @@ const versBase = (f, initiale) => {
   for (const k of CLES_TEL) if (telModifie(f, initiale, k)) { const a = analyserTelephone(f[k]); if (a.ok) tels[k] = a.compact; else if (!String(f[k] || "").trim()) tels[k] = ""; }
   return {
     ...reste,
+    nom: nettoyerNom(f.nom),
+    prenom: nettoyerNom(f.prenom),
     ...tels,
     date_naissance: f.date_naissance || null,
     departement_naissance: f.departement_naissance ? Number(f.departement_naissance) : null,
@@ -131,7 +134,8 @@ export default function Students() {
     return () => { vivant = false; };
   }, [token]);
 
-  const setField = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const setField = (k, v) => setForm((f) => ({ ...f, [k]: k === "nom" || k === "prenom" ? enSaisie(v) : v }));
+  const nettoyerChamp = (k) => setForm((f) => (f[k] === nettoyerNom(f[k]) ? f : { ...f, [k]: nettoyerNom(f[k]) }));
   const setFields = (o) => setForm((f) => ({ ...f, ...o }));
 
   const openNew = () => {
@@ -183,7 +187,7 @@ export default function Students() {
       const ancienMatricule = async () => {
         const { data: seqData, error: seqError } = await supabase.rpc("next_eleve_seq");
         if (seqError) throw seqError;
-        return genererMatricule(form.nom, form.prenom, seqData);
+        return genererMatricule(nettoyerNom(form.nom), nettoyerNom(form.prenom), seqData);
       };
       // fiche complete (date, sexe, departement) -> identifiant normal ; sinon matricule provisoire (ancien format)
       const { matricule, provisoire } = await matriculePourNouvelEleve(supabase, form, ancienMatricule);
@@ -406,8 +410,8 @@ export default function Students() {
             {saveError && <div className="login-error" style={{ marginBottom: "14px" }}>{saveError}</div>}
             <IdentifiantEleve e={{ ...form, matricule: eleveEdite ? eleveEdite.matricule : "" }} creation={!editingId} historique={historique} />
             <div className="form-row">
-              <div className="form-group"><label>Nom</label><input value={form.nom} data-champ="nom" onChange={(e) => setField("nom", e.target.value)} /></div>
-              <div className="form-group"><label>Pr&eacute;nom</label><input value={form.prenom} data-champ="prenom" onChange={(e) => setField("prenom", e.target.value)} /></div>
+              <div className="form-group"><label>Nom</label><input value={form.nom} data-champ="nom" onChange={(e) => setField("nom", e.target.value)} onBlur={() => nettoyerChamp("nom")} /></div>
+              <div className="form-group"><label>Pr&eacute;nom</label><input value={form.prenom} data-champ="prenom" onChange={(e) => setField("prenom", e.target.value)} onBlur={() => nettoyerChamp("prenom")} /></div>
             </div>
             <div className="form-row">
               <div className="form-group">
