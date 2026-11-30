@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { messageBase } from "../verrouEnvoi.js";
 import { useAuth } from "../AuthContext.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
@@ -195,13 +196,19 @@ export default function AnneesPassees() {
           const actuel = frais[e.id];
           if (actuel && actuel.classe_id === classeId) { dejaLa++; }
           else {
+            let retire = [];
             if (actuel) {
-              const r1 = await supabase.from("assignments").update({ deleted_at: maintenant, last_modified_at: maintenant, modified_by: modifiePar }).eq("student_uuid", e.id).eq("academic_year_uuid", anneeId).is("deleted_at", null);
+              const r1 = await supabase.from("assignments").update({ deleted_at: maintenant, last_modified_at: maintenant, modified_by: modifiePar }).eq("student_uuid", e.id).eq("academic_year_uuid", anneeId).is("deleted_at", null).select("id");
               if (r1.error) throw new Error(r1.error.message);
+              retire = (r1.data || []).map((x) => x.id);
               deplaces++;
             }
             const r2 = await supabase.from("assignments").insert({ student_uuid: e.id, class_uuid: classeId, room_uuid: salle, academic_year_uuid: anneeId, modified_by: modifiePar });
-            if (r2.error) throw new Error(r2.error.message);
+            if (r2.error) {
+              // l'insertion a echoue : on remet l'ancienne place, sinon l'eleve resterait sans classe cette annee
+              if (retire.length) { await supabase.from("assignments").update({ deleted_at: null, last_modified_at: maintenant, modified_by: modifiePar }).in("id", retire); deplaces--; }
+              throw new Error(messageBase(r2.error));
+            }
             ok++;
           }
         } catch (er) { erreurs.push(nomE(e) + " : " + ((er && er.message) || er)); aReessayer.add(e.id); continue; }

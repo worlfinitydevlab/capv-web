@@ -1,4 +1,5 @@
 ﻿import React, { useState, useEffect } from "react";
+import { useVerrou } from "../verrouEnvoi.js";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
 import { genererEcritureFactureFournisseur, genererEcriturePaiementFournisseur, genererEcritureTransfert, getCompteComptableByNumero, getOrCreateCompteFournisseurUuid } from "../accountingHelpers.js";
@@ -12,6 +13,7 @@ const STATUT_BADGE = {
 
 export default function ComptesFournisseurs() {
   const { token, user } = useAuth();
+  const [envoi, garder] = useVerrou();   // un seul enregistrement a la fois : 2e clic ignore, bouton grise
   const [canPay, setCanPay] = useState(false);
   const [fournisseurs, setFournisseurs] = useState([]);
   const [search, setSearch] = useState("");
@@ -138,7 +140,8 @@ export default function ComptesFournisseurs() {
   };
 
   const openFactModal = () => { setFactForm({ date_facture: new Date().toISOString().slice(0, 10), date_echeance: "", description: "", montant_total: "" }); setFactError(""); setFactModalOpen(true); };
-  const submitFacture = async () => {
+  const submitFacture = () => garder(submitFactureBrut)();
+  const submitFactureBrut = async () => {
     setFactError("");
     if (!factForm.date_facture) { setFactError("Date de facture requise"); return; }
     if (!factForm.montant_total || Number(factForm.montant_total) <= 0) { setFactError("Montant invalide"); return; }
@@ -160,7 +163,8 @@ export default function ComptesFournisseurs() {
   };
 
   const openPayModal = (f) => { setPayModal(f); setPayMontant(""); setPayCheque(""); setPayCompteBancaire(""); setPayCreds({ username: "", password: "" }); setPayError(""); };
-  const submitPay = async () => {
+  const submitPay = () => garder(submitPayBrut)();
+  const submitPayBrut = async () => {
     setPayError("");
     if (!payMontant || Number(payMontant) <= 0) { setPayError("Montant invalide"); return; }
     if (!payCheque.trim()) { setPayError("Numero de cheque obligatoire"); return; }
@@ -343,7 +347,7 @@ export default function ComptesFournisseurs() {
             </div>
             <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
               <button className="btn-gray-cancel btn-sm" onClick={() => setFactModalOpen(false)}>Annuler</button>
-              <button className="btn-primary" onClick={submitFacture}>Creer la facture</button>
+              <button className="btn-primary" onClick={submitFacture} disabled={envoi}>{envoi ? "Enregistrement..." : "Creer la facture"}</button>
             </div>
           </div>
         </div>
@@ -383,7 +387,7 @@ export default function ComptesFournisseurs() {
             </div>
             <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
               <button className="btn-gray-cancel btn-sm" onClick={() => setPayModal(null)}>Annuler</button>
-              <button className="btn-primary" onClick={submitPay}>Confirmer le paiement</button>
+              <button className="btn-primary" onClick={submitPay} disabled={envoi}>{envoi ? "Enregistrement..." : "Confirmer le paiement"}</button>
             </div>
           </div>
         </div>

@@ -48,11 +48,17 @@ export async function admettreInscription(supabase, id, par, examen) {
   ligne.matricule = matricule;
   const { data: st, error: e1 } = await supabase.from("students").insert(ligne).select("id, matricule").single();
   if (e1) throw e1;
-  const { error: e2 } = await supabase.from("inscriptions").update({ statut_inscription: "admis", student_uuid: st.id, modified_by: par || null, ...infosExamen(examen) }).eq("id", id);
-  if (e2) {
+  // La mise a jour n'a lieu QUE si l'inscription est encore "en attente" : si une autre admission l'a traitee entre-temps (deux clics, deux postes),
+  // elle ne touche aucune ligne et on retire la fiche qu'on vient de creer au lieu de laisser un deuxieme eleve.
+  const { data: maj, error: e2 } = await supabase.from("inscriptions").update({ statut_inscription: "admis", student_uuid: st.id, modified_by: par || null, ...infosExamen(examen) }).eq("id", id).eq("statut_inscription", "en_attente_examen").select("id");
+  if (e2 || !Array.isArray(maj) || maj.length === 0) {
     // la fiche eleve vient d'etre creee mais l'inscription n'a pas pu etre marquee : on retire cette fiche pour ne pas laisser un doublon
-    try { await supabase.from("students").delete().eq("id", st.id); } catch (e) { /* le message d'erreur d'origine reste le plus utile */ }
-    throw e2;
+    try {
+      const { error: eSup } = await supabase.from("students").delete().eq("id", st.id);
+      if (eSup) await supabase.from("students").update({ deleted_at: new Date().toISOString(), modified_by: par || null }).eq("id", st.id);
+    } catch (e) { /* le message d'erreur d'origine reste le plus utile */ }
+    if (e2) throw e2;
+    throw new Error("Cette inscription a déjà été traitée");
   }
   return { student: st, provisoire };
 }

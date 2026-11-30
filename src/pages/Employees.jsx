@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { useVerrou, messageBase } from "../verrouEnvoi.js";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
 import { useYear } from "../YearContext.jsx";
@@ -8,6 +9,7 @@ import bcrypt from "bcryptjs";
 
 export default function Employees() {
   const { token, user } = useAuth();
+  const [envoi, garder] = useVerrou();   // un seul enregistrement a la fois : 2e clic ignore, bouton grise
   const { currentYear } = useYear();
   const dEmp = useDroit("employees"), dFiche = useDroit("employees_fiches"), dPaie = useDroit("payroll");
   const voirOnglet = { employes: dEmp.voir, paie: dPaie.voir };
@@ -156,7 +158,8 @@ export default function Employees() {
     const e = employees.find((x) => x.id === id);
     setPayForm({ ...payForm, employee_id: id, salaire_base: e ? e.salaire : "" });
   };
-  const submitPay = async () => {
+  const submitPay = () => garder(submitPayBrut)();
+  const submitPayBrut = async () => {
     setPayError("");
     if (!dPaie.creer) { setPayError("Vous n'avez pas le droit de verser un salaire."); return; }
     if (!payForm.employee_id) { setPayError("Choisissez un employe"); return; }
@@ -187,7 +190,7 @@ export default function Employees() {
       });
 
       setPayModal(false); setLastPay({ ...newPay, employe_nom: emp.nom }); loadPayroll();
-    } catch (e) { setPayError(e.message || "Erreur"); }
+    } catch (e) { setPayError(messageBase(e)); }
   };
 
   const totalMasse = employees.filter(e => e.statut === "actif").reduce((a, e) => a + (e.salaire || 0), 0);
@@ -325,7 +328,7 @@ export default function Employees() {
             <p style={{ fontSize: "12px", color: "var(--text-soft)", marginBottom: "16px" }}>Net a payer = base + primes - deductions. Ce versement sera enregistre comme depense "Salaires".</p>
             <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
               <button className="btn-gray-cancel btn-sm" onClick={() => setPayModal(false)}>Annuler</button>
-              <button className="btn-primary" onClick={submitPay}>Verser</button>
+              <button className="btn-primary" onClick={submitPay} disabled={envoi}>{envoi ? "Enregistrement..." : "Verser"}</button>
             </div>
           </div>
         </div>

@@ -1,4 +1,5 @@
 ﻿import React, { useState, useEffect } from "react";
+import { useVerrou } from "../verrouEnvoi.js";
 import { useAuth } from "../AuthContext.jsx";
 import DepensesRapports from "./DepensesRapports.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
@@ -17,6 +18,7 @@ import { genererEcritureTransfert, genererEcritureDecaissement } from "../accoun
 
 export default function GrandeCaisse() {
   const { token, user } = useAuth();
+  const [envoi, garder] = useVerrou();   // un seul enregistrement a la fois : 2e clic ignore, bouton grise
   const { currentYear: year } = useYear();
   const [expenses, setExpenses] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -152,7 +154,8 @@ export default function GrandeCaisse() {
 
   const genererId = () => crypto.randomUUID ? crypto.randomUUID() : Date.now().toString();
 
-  const submit = async () => {
+  const submit = () => garder(submitBrut)();
+  const submitBrut = async () => {
     setError("");
     if (!form.categorie) { setError("Choisissez une categorie"); return; }
     if (!form.montant || Number(form.montant) <= 0) { setError("Montant invalide"); return; }
@@ -177,7 +180,8 @@ export default function GrandeCaisse() {
   };
 
   const openFinalize = (e) => { setFinalizeItem(e); setFinalizeCheque(""); setFinalizeCompteBancaire(""); setFinalizeCreds({ username: "", password: "" }); setFinalizeError(""); };
-  const submitFinalize = async () => {
+  const submitFinalize = () => garder(submitFinalizeBrut)();
+  const submitFinalizeBrut = async () => {
     setFinalizeError("");
     if (!finalizeCheque.trim()) { setFinalizeError("Numero de cheque obligatoire"); return; }
     if (!finalizeCompteBancaire) { setFinalizeError("Choisissez le compte bancaire du cheque"); return; }
@@ -212,7 +216,8 @@ export default function GrandeCaisse() {
     } catch (e) { setFinalizeError(e.message || "Erreur"); }
   };
 
-  const submitAuth = async () => {
+  const submitAuth = () => garder(submitAuthBrut)();
+  const submitAuthBrut = async () => {
     setAuthError("");
     const check = await verifyCredentials(creds.username, creds.password);
     if (!check.ok) { setAuthError(check.error); return; }
@@ -495,7 +500,7 @@ export default function GrandeCaisse() {
             )}
             <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
               <button className="btn-gray-cancel btn-sm" onClick={() => setModalOpen(false)}>Annuler</button>
-              <button className="btn-primary" onClick={submit}>Enregistrer</button>
+              <button className="btn-primary" onClick={submit} disabled={envoi}>{envoi ? "Enregistrement..." : "Enregistrer"}</button>
             </div>
           </div>
         </div>
@@ -531,7 +536,7 @@ export default function GrandeCaisse() {
             </div>
             <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
               <button className="btn-gray-cancel btn-sm" onClick={() => setFinalizeItem(null)}>Annuler</button>
-              <button className="btn-primary" onClick={submitFinalize}>Finaliser la d&eacute;pense</button>
+              <button className="btn-primary" onClick={submitFinalize} disabled={envoi}>{envoi ? "Enregistrement..." : "Finaliser la dépense"}</button>
             </div>
           </div>
         </div>
@@ -565,7 +570,7 @@ export default function GrandeCaisse() {
             <div className="form-group" style={{ marginBottom: "20px" }}><label>Mot de passe</label><input type="password" value={creds.password} onChange={(e) => setCreds({ ...creds, password: e.target.value })} /></div>
             <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
               <button className="btn-gray-cancel btn-sm" onClick={() => setAuthAction(null)}>Annuler</button>
-              <button className="btn-primary" onClick={submitAuth}>Confirmer</button>
+              <button className="btn-primary" onClick={submitAuth} disabled={envoi}>{envoi ? "Enregistrement..." : "Confirmer"}</button>
             </div>
           </div>
         </div>

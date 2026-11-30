@@ -72,6 +72,16 @@ const CLES_ID = ["nom", "prenom", "date_naissance", "sexe", "departement_naissan
 const idChange = (a, b) => CLES_ID.some((k) => String(a[k] == null ? "" : a[k]).trim() !== String(b[k] == null ? "" : b[k]).trim());
 const STATUT_PARENT = { parent_m: [["vivant", "Vivant"], ["decede", "D\u00e9c\u00e9d\u00e9"]], parent_f: [["vivant", "Vivante"], ["decede", "D\u00e9c\u00e9d\u00e9e"]] };
 
+// Supprime la fiche d'un eleve ET retire ses places actives dans les classes : sinon il resterait "place" dans une salle tout en etant supprime.
+async function supprimerEleve(supabase, id, par) {
+  const maintenant = new Date().toISOString();
+  const { error } = await supabase.from("students").update({ deleted_at: maintenant }).eq("id", id);
+  if (error) throw error;
+  const { data: retirees, error: e2 } = await supabase.from("assignments").update({ deleted_at: maintenant, last_modified_at: maintenant, modified_by: par || null }).eq("student_uuid", id).is("deleted_at", null).select("id");
+  if (e2) throw new Error("L'élève est supprimé, mais ses places dans les classes n'ont pas pu être retirées (" + e2.message + "). Retirez-les depuis la page Assignations.");
+  return (retirees || []).length;
+}
+
 export default function Students() {
   const { token, user } = useAuth();
   const dEleves = useDroit("students");
@@ -237,8 +247,7 @@ export default function Students() {
       const supabase = getAuthedClient(token);
       const { data: verifier } = await supabase.from("users").select("role_nom").eq("username", dualCreds.username).maybeSingle();
       if (!verifier || verifier.role_nom !== "Administrateur") { setDualError("Seul un administrateur peut autoriser cette action"); setDualBusy(false); return; }
-      const { error: delError } = await supabase.from("students").update({ deleted_at: new Date().toISOString() }).eq("id", dualTarget);
-      if (delError) throw delError;
+      await supprimerEleve(supabase, dualTarget, user.username);
       setDualTarget(null);
       load(search);
     } catch (e) {
@@ -252,11 +261,10 @@ export default function Students() {
   const nomEleveCible = eleveCible ? (((eleveCible.prenom || "") + " " + (eleveCible.nom || "")).trim() + (eleveCible.matricule ? " (" + eleveCible.matricule + ")" : "")) : "";
   const supprimerAvecAcces = async () => {
     const supabase = getAuthedClient(token);
-    const { error: delError } = await supabase.from("students").update({ deleted_at: new Date().toISOString() }).eq("id", dualTarget);
-    if (delError) throw delError;
+    const nbPlaces = await supprimerEleve(supabase, dualTarget, user.username);
     setDualTarget(null);
     load(search);
-    return "Élève supprimé";
+    return "Élève supprimé" + (nbPlaces ? " (" + nbPlaces + " place(s) en classe retirée(s))" : "");
   };
 
   const motDePasseValide = async (motDePasse) => {

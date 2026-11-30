@@ -1,4 +1,5 @@
 ﻿import React, { useState, useEffect } from "react";
+import { useVerrou } from "../verrouEnvoi.js";
 import { useAuth } from "../AuthContext.jsx";
 import DepensesRapports from "./DepensesRapports.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
@@ -15,6 +16,7 @@ import { genererEcritureDecaissement } from "../accountingHelpers.js";
 
 export default function PetiteCaisse() {
   const { token, user } = useAuth();
+  const [envoi, garder] = useVerrou();   // un seul enregistrement a la fois : 2e clic ignore, bouton grise
   const { currentYear: year } = useYear();
   const [expenses, setExpenses] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -156,7 +158,8 @@ export default function PetiteCaisse() {
   const setField = (k, v) => setForm({ ...form, [k]: v });
   const openModal = () => { setForm({ categorie: "", montant: "", monnaie: "HTG", description: "" }); setError(""); setModalOpen(true); };
 
-  const submit = async () => {
+  const submit = () => garder(submitBrut)();
+  const submitBrut = async () => {
     setError("");
     if (!form.categorie) { setError("Choisissez une categorie"); return; }
     if (!form.montant || Number(form.montant) <= 0) { setError("Montant invalide"); return; }
@@ -174,7 +177,8 @@ export default function PetiteCaisse() {
     } catch (e) { setError(e.message || "Erreur"); }
   };
 
-  const submitAuth = async () => {
+  const submitAuth = () => garder(submitAuthBrut)();
+  const submitAuthBrut = async () => {
     setAuthError("");
     const check = await verifyCredentials(creds.username, creds.password);
     if (!check.ok) { setAuthError(check.error); return; }
@@ -239,7 +243,8 @@ export default function PetiteCaisse() {
     setCatHistData({ liste: data || [], total, nb: (data || []).length });
   };
 
-  const submitTransfer = async () => {
+  const submitTransfer = () => garder(submitTransferBrut)();
+  const submitTransferBrut = async () => {
     setTransferError("");
     if (!transferMontant || Number(transferMontant) <= 0) { setTransferError("Montant invalide"); return; }
     const check = await verifyCredentials(transferCreds.username, transferCreds.password);
@@ -457,7 +462,7 @@ export default function PetiteCaisse() {
             <div className="form-group" style={{ marginBottom: "16px" }}><label>Description</label><input value={form.description} onChange={(e) => setField("description", e.target.value)} /></div>
             <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
               <button className="btn-gray-cancel btn-sm" onClick={() => setModalOpen(false)}>Annuler</button>
-              <button className="btn-primary" onClick={submit}>Enregistrer</button>
+              <button className="btn-primary" onClick={submit} disabled={envoi}>{envoi ? "Enregistrement..." : "Enregistrer"}</button>
             </div>
           </div>
         </div>
@@ -477,7 +482,7 @@ export default function PetiteCaisse() {
             </div>
             <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
               <button className="btn-gray-cancel btn-sm" onClick={() => setTransferOpen(false)}>Annuler</button>
-              <button className="btn-primary" onClick={submitTransfer} disabled={transferBusy}>{transferBusy ? "Enregistrement..." : "Confirmer le transfert"}</button>
+              <button className="btn-primary" onClick={submitTransfer} disabled={transferBusy || envoi}>{transferBusy || envoi ? "Enregistrement..." : "Confirmer le transfert"}</button>
             </div>
           </div>
         </div>
@@ -510,7 +515,7 @@ export default function PetiteCaisse() {
             <div className="form-group" style={{ marginBottom: "20px" }}><label>Mot de passe</label><input type="password" value={creds.password} onChange={(e) => setCreds({ ...creds, password: e.target.value })} /></div>
             <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
               <button className="btn-gray-cancel btn-sm" onClick={() => setAuthAction(null)}>Annuler</button>
-              <button className="btn-primary" onClick={submitAuth}>Confirmer</button>
+              <button className="btn-primary" onClick={submitAuth} disabled={envoi}>{envoi ? "Enregistrement..." : "Confirmer"}</button>
             </div>
           </div>
         </div>

@@ -8,6 +8,7 @@ import StudentProfile from "../components/StudentProfile.jsx";
 import RetraitAssignation from "../components/RetraitAssignation.jsx";
 import { useAccesPour } from "../accesSpecial/accesSpecialStore.js";
 import { genererFacturesEleve } from "../accountingHelpers.js";
+import { messageBase } from "../verrouEnvoi.js";
 import { lireTout, chargerPropositions, libelleOrigine, LIBELLE_DECISION } from "../classeProposee.js";
 
 const norm = (s) => String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
@@ -208,26 +209,36 @@ export default function Assignments() {
     setSaving(true);
     try {
       const supabase = getAuthedClient(token);
+      // relecture de l'etat REEL : la liste a l'ecran peut dater de plusieurs heures, ou un autre poste a deja agi
+      const { data: etat, error: eEtat } = await supabase.from("students").select("id, deleted_at").eq("id", selStudent).maybeSingle();
+      if (eEtat) throw eEtat;
+      if (!etat || etat.deleted_at) { setModalOpen(false); await load(); setError("Cet élève a été supprimé : il n'a pas été placé. La liste vient d'être actualisée."); return; }
+      const { data: dejaPlace, error: eDeja } = await supabase.from("assignments").select("class_uuid").eq("student_uuid", selStudent).eq("academic_year_uuid", year.id).is("deleted_at", null);
+      if (eDeja) throw eDeja;
+      if (dejaPlace && dejaPlace.length) { const c0 = classById[dejaPlace[0].class_uuid]; setModalOpen(false); await load(); setError("Cet élève est déjà placé" + (c0 ? " en " + c0.nom : "") + " cette année (un autre poste vient de le placer) : rien n'a été ajouté. La liste vient d'être actualisée."); return; }
+
       const { error: e } = await supabase.from("assignments").insert({
         student_uuid: selStudent, class_uuid: selClass, room_uuid: selRoom || null, academic_year_uuid: year.id,
         date_assignation: new Date().toISOString(), modified_by: user.username
       });
       if (e) throw e;
 
-      const { count: dejaFacture } = await supabase.from("client_factures").select("id", { count: "exact", head: true }).eq("student_uuid", selStudent).eq("academic_year_uuid", year.id);
-      if (!dejaFacture) {
-        await genererFacturesEleve(supabase, { studentId: selStudent, classUuid: selClass, academicYearId: year.id, nomUtilisateur: user.username, userUuid: user.id });
-      }
+      // les factures ne sont plus ignorees en silence : si elles echouent, on le dit
+      let sansFacture = "";
+      try {
+        const { count: dejaFacture } = await supabase.from("client_factures").select("id", { count: "exact", head: true }).eq("student_uuid", selStudent).eq("academic_year_uuid", year.id);
+        if (!dejaFacture) {
+          await genererFacturesEleve(supabase, { studentId: selStudent, classUuid: selClass, academicYearId: year.id, nomUtilisateur: user.username, userUuid: user.id });
+        }
+      } catch (e2) { sansFacture = String((e2 && e2.message) || "erreur").replace(/^Factures non creees : /, ""); }
 
       const st = unassigned.find((s) => s.id === selStudent);
       const cl = classById[selClass];
-      setInfo((st ? (st.prenom || "") + " " + (st.nom || "") : "L'élève") + " est assigné(e) à " + (cl ? cl.nom : "la classe") + ".");
+      setInfo((st ? (st.prenom || "") + " " + (st.nom || "") : "L'élève") + " est assigné(e) à " + (cl ? cl.nom : "la classe") + "." + (sansFacture ? " ATTENTION : ses factures n'ont pas toutes pu être créées (" + sansFacture + "). Vérifiez dans Comptes clients." : ""));
       setModalOpen(false);
       load();
     } catch (e) {
-      const m = String((e && e.message) || "");
-      if ((e && e.code === "23505") || m.indexOf("duplicate key") >= 0) setError("Cet élève est déjà assigné à cette classe pour cette année.");
-      else setError(m || "Erreur");
+      setError(messageBase(e, "Erreur"));
     } finally { setSaving(false); }
   };
 
@@ -273,10 +284,7 @@ export default function Assignments() {
     });
     return { groupes, ignores, manque: groupes.some((g) => g.manque) };
   };
-  const messageErreur = (e) => {
-    const m = String((e && e.message) || "");
-    return (e && e.code === "23505") || m.indexOf("duplicate key") >= 0 ? "déjà assigné(e) à cette classe pour cette année" : (m || "erreur");
-  };
+  const messageErreur = (e) => messageBase(e, "erreur");
   const executerGroupe = async () => {
     if (!dAssign.creer) return;
     const { groupes, manque } = construireGroupes();
@@ -295,11 +303,18 @@ export default function Assignments() {
         const { data } = await supabase.from("assignments").select("student_uuid, class_uuid").eq("academic_year_uuid", year.id).is("deleted_at", null).in("student_uuid", lot);
         for (const a of data || []) deja.set(a.student_uuid, a.class_uuid);
       }
+      // eleves supprimes entre-temps : on ne leur donne pas de place
+      const supprimes = new Set();
+      for (const lot of par(plan.map((x) => x.s.id), 50)) {
+        const { data: sup } = await supabase.from("students").select("id").in("id", lot).not("deleted_at", "is", null);
+        for (const a of sup || []) supprimes.add(a.id);
+      }
       let fait = 0;
       // un par un (la numerotation des factures depend du nombre deja cree)
       for (const x of plan) {
         const nom = nomE(x.s);
         try {
+          if (supprimes.has(x.s.id)) throw new Error("cet élève a été supprimé");
           if (deja.has(x.s.id)) { const c = classById[deja.get(x.s.id)]; throw new Error("déjà assigné(e) à " + (c ? c.nom : "une classe") + " cette année"); }
           const { error: e } = await supabase.from("assignments").insert({
             student_uuid: x.s.id, class_uuid: x.classId, room_uuid: x.roomId || null, academic_year_uuid: year.id,

@@ -223,21 +223,31 @@ export async function genererFacturesEleve(supabase, { studentId, classUuid, aca
   const factureIds = [];
   let seq = count || 0;
 
+  const echecs = [];
   for (const fee of feesList) {
-    seq++;
-    const numero = "FC-" + yr + "-" + String(seq).padStart(4, "0");
     const montantBrut = fee.montant;
     const reduction = redParFrais[fee.id] || 0;
     const montantNet = Math.max(0, montantBrut - reduction);
 
-    const { data: facture, error: eFact } = await supabase.from("client_factures").insert({
-      numero, student_uuid: studentId, class_fee_uuid: fee.id, academic_year_uuid: academicYearId,
-      nom: fee.nom, date_facture: dateFacture, date_echeance: fee.date_echeance || null,
-      montant_brut: montantBrut, reduction, montant_net: montantNet,
-      statut: montantNet <= 0 ? "payee" : "impayee", revenu_reconnu: false,
-      nom_utilisateur: nomUtilisateur, modified_by: nomUtilisateur
-    }).select().single();
-    if (eFact) continue;
+    // Le numero vient du nombre de factures + 1 : si un autre poste a pris ce numero entre-temps, la base le refuse (numero unique).
+    // On essaie alors le numero suivant au lieu d'abandonner la facture en silence.
+    let facture = null, eFact = null, numero = "";
+    for (let essai = 0; essai < 10 && !facture; essai++) {
+      seq++;
+      numero = "FC-" + yr + "-" + String(seq).padStart(4, "0");
+      const r = await supabase.from("client_factures").insert({
+        numero, student_uuid: studentId, class_fee_uuid: fee.id, academic_year_uuid: academicYearId,
+        nom: fee.nom, date_facture: dateFacture, date_echeance: fee.date_echeance || null,
+        montant_brut: montantBrut, reduction, montant_net: montantNet,
+        statut: montantNet <= 0 ? "payee" : "impayee", revenu_reconnu: false,
+        nom_utilisateur: nomUtilisateur, modified_by: nomUtilisateur
+      }).select().single();
+      if (!r.error) { facture = r.data; break; }
+      eFact = r.error;
+      const msg = String(eFact.message || "");
+      if (!(eFact.code === "23505" || msg.indexOf("duplicate key") >= 0)) break;   // autre erreur : reessayer ne sert a rien
+    }
+    if (!facture) { echecs.push(fee.nom + " (" + ((eFact && eFact.message) || "erreur") + ")"); continue; }
 
     await genererEcritureAutomatique(supabase, {
       date_ecriture: dateFacture,
@@ -258,6 +268,7 @@ export async function genererFacturesEleve(supabase, { studentId, classUuid, aca
     }
     factureIds.push(facture.id);
   }
+  if (echecs.length) throw new Error("Factures non creees : " + echecs.join(" ; "));
   return factureIds;
 }
 

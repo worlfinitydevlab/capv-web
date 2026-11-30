@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { useVerrou } from "../verrouEnvoi.js";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
 import { useYear } from "../YearContext.jsx";
@@ -13,6 +14,7 @@ const STATUTS = {
 
 export default function Purchasing() {
   const { token, user } = useAuth();
+  const [envoi, garder] = useVerrou();   // un seul enregistrement a la fois : 2e clic ignore, bouton grise
   const { currentYear: year } = useYear();
   const [canApprobation, setCanApprobation] = useState(false);
   const [canDecaissement, setCanDecaissement] = useState(false);
@@ -206,7 +208,8 @@ export default function Purchasing() {
     setTresorieDateEcheance("");
     setTresorieError("");
   };
-  const submitTresorie = async () => {
+  const submitTresorie = () => garder(submitTresorieBrut)();
+  const submitTresorieBrut = async () => {
     setTresorieError("");
     try {
       const check = await verifyCredentials(tresorieCreds.username, tresorieCreds.password);
@@ -535,7 +538,7 @@ export default function Purchasing() {
             </div>
             <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
               <button className="btn-gray-cancel btn-sm" onClick={() => setTresorieModal(null)}>Annuler</button>
-              <button className="btn-primary" onClick={submitTresorie}>{tresorieMode === "credit" ? "Creer la facture" : "Confirmer le decaissement"}</button>
+              <button className="btn-primary" onClick={submitTresorie} disabled={envoi}>{envoi ? "Enregistrement..." : (tresorieMode === "credit" ? "Creer la facture" : "Confirmer le decaissement")}</button>
             </div>
           </div>
         </div>

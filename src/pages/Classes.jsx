@@ -50,6 +50,24 @@ async function trierSectionsParOrdre(supabase, sections, annee) {
   } catch (e) { return sections; }
 }
 
+// Combien d'eleves sont encore places (affectations actives) dans une salle, une classe ou toutes les classes d'une section ?
+async function elevesPlaces(supabase, type, id) {
+  let q = supabase.from("assignments").select("id", { count: "exact", head: true }).is("deleted_at", null);
+  if (type === "salle") q = q.eq("room_uuid", id);
+  else if (type === "classe") q = q.eq("class_uuid", id);
+  else {
+    const { data: cls, error: e1 } = await supabase.from("classes").select("id").eq("section_uuid", id).is("deleted_at", null);
+    if (e1) throw e1;
+    const ids = (cls || []).map((c) => c.id);
+    if (!ids.length) return 0;
+    q = q.in("class_uuid", ids);
+  }
+  const { count, error: e } = await q;
+  if (e) throw e;
+  return count || 0;
+}
+const refusSuppression = (type, nb) => "Suppression refusée : " + nb + " élève(s) sont encore placés " + (type === "salle" ? "dans cette salle" : type === "classe" ? "dans cette classe" : "dans les classes de cette section") + ". Retirez-les ou déplacez-les d'abord (page Assignations).";
+
 export default function Classes() {
   const { token, user } = useAuth();
   const { currentYear: year } = useYear();
@@ -217,6 +235,11 @@ if (!e && premiereSalle && nouvelleSalle) {
     e.stopPropagation();
     if (!dStructure.annuler) return;
     const supabase = getAuthedClient(token);
+    setError("");
+    try {
+      const nb = await elevesPlaces(supabase, "salle", r.id);
+      if (nb > 0) { setError(refusSuppression("salle", nb)); return; }
+    } catch (er) { setError("Impossible de vérifier les élèves placés : " + ((er && er.message) || er)); return; }
     await supabase.from("rooms").update({ deleted_at: new Date().toISOString() }).eq("id", r.id);
     loadRooms(selClass);
   };
@@ -229,6 +252,12 @@ if (!e && premiereSalle && nouvelleSalle) {
     const supabase = getAuthedClient(token);
     const { data: verifierUser } = await supabase.from("users").select("role_nom, nom_complet").eq("username", dualCreds.username).maybeSingle();
     if (!verifierUser || verifierUser.role_nom !== "Administrateur") { setDualError("Seul un administrateur peut autoriser cette action"); return; }
+    if (dualAction.type === "section" || dualAction.type === "classe") {
+      try {
+        const nb = await elevesPlaces(supabase, dualAction.type, dualAction.target.id);
+        if (nb > 0) { setDualError(refusSuppression(dualAction.type, nb)); return; }
+      } catch (er) { setDualError("Impossible de vérifier les élèves placés : " + ((er && er.message) || er)); return; }
+    }
 
     if (dualAction.type === "section") {
       await supabase.from("sections").update({ deleted_at: new Date().toISOString() }).eq("id", dualAction.target.id);
@@ -286,6 +315,10 @@ if (!e && premiereSalle && nouvelleSalle) {
   const executerAvecAcces = async () => {
     const supabase = getAuthedClient(token);
     const a = dualAction, maintenant = new Date().toISOString();
+    if (a.type === "section" || a.type === "classe") {
+      const nb = await elevesPlaces(supabase, a.type, a.target.id);
+      if (nb > 0) throw new Error(refusSuppression(a.type, nb));
+    }
     if (a.type === "section") {
       const { error: e } = await supabase.from("sections").update({ deleted_at: maintenant }).eq("id", a.target.id);
       if (e) throw e;
