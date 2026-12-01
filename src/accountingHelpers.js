@@ -1,4 +1,6 @@
-﻿export async function getCompteComptableByNumero(supabase, numero) {
+﻿import { lireTout } from "./classeProposee.js";
+
+export async function getCompteComptableByNumero(supabase, numero) {
   const { data } = await supabase.from("comptes_comptables").select("id").eq("numero", numero).maybeSingle();
   return data ? data.id : null;
 }
@@ -200,7 +202,8 @@ export async function getOrCreateCompteClientUuid(supabase, studentId, nomUtilis
   return compte.id;
 }
 
-export async function genererFacturesEleve(supabase, { studentId, classUuid, academicYearId, nomUtilisateur, userUuid }) {
+// seulementFraisIds (facultatif) : ne facturer QUE ces frais, et seulement ceux qui n'ont pas deja de facture pour cet eleve cette annee (relu juste avant d'ecrire)
+export async function genererFacturesEleve(supabase, { studentId, classUuid, academicYearId, nomUtilisateur, userUuid, seulementFraisIds }) {
   const { data: student } = await supabase.from("students").select("*").eq("id", studentId).maybeSingle();
   if (!student) return [];
 
@@ -210,6 +213,16 @@ export async function genererFacturesEleve(supabase, { studentId, classUuid, aca
   const { data: fees } = await supabase.from("class_fees").select("*").eq("class_uuid", classUuid);
   const feesList = fees || [];
   if (feesList.length === 0) return [];
+  // Les reductions se calculent sur TOUS les frais de la classe (comme au placement) ; on ne cree que les factures demandees et encore absentes
+  let aFacturer = feesList;
+  if (seulementFraisIds) {
+    const voulus = feesList.filter((f) => seulementFraisIds.indexOf(f.id) >= 0 && f.statut !== "suspendu");   // un frais suspendu n'est jamais facture par ce chemin
+    const { data: deja, error: eDeja } = await supabase.from("client_factures").select("class_fee_uuid").eq("student_uuid", studentId).eq("academic_year_uuid", academicYearId).in("class_fee_uuid", voulus.map((f) => f.id));
+    if (eDeja) throw eDeja;
+    const dejaSet = new Set((deja || []).map((x) => x.class_fee_uuid));
+    aFacturer = voulus.filter((f) => !dejaSet.has(f.id));
+    if (aFacturer.length === 0) return [];
+  }
 
   const { data: reds } = await supabase.from("reductions").select("*").eq("student_uuid", studentId).eq("statut", "active");
   const filteredReds = (reds || []).filter((r) => !r.academic_year_uuid || r.academic_year_uuid === academicYearId);
@@ -224,14 +237,14 @@ export async function genererFacturesEleve(supabase, { studentId, classUuid, aca
   let seq = count || 0;
 
   const echecs = [];
-  for (const fee of feesList) {
+  for (const fee of aFacturer) {
     const montantBrut = fee.montant;
     const reduction = redParFrais[fee.id] || 0;
     const montantNet = Math.max(0, montantBrut - reduction);
 
     // Le numero vient du nombre de factures + 1 : si un autre poste a pris ce numero entre-temps, la base le refuse (numero unique).
     // On essaie alors le numero suivant au lieu d'abandonner la facture en silence.
-    let facture = null, eFact = null, numero = "";
+    let facture = null, eFact = null, numero = "", dejaCree = false;
     for (let essai = 0; essai < 10 && !facture; essai++) {
       seq++;
       numero = "FC-" + yr + "-" + String(seq).padStart(4, "0");
@@ -245,8 +258,11 @@ export async function genererFacturesEleve(supabase, { studentId, classUuid, aca
       if (!r.error) { facture = r.data; break; }
       eFact = r.error;
       const msg = String(eFact.message || "");
+      // Un autre poste vient de creer cette meme facture (index unique eleve + frais + annee, s'il est installe) : ce n'est pas une erreur, on passe
+      if (msg.indexOf("ux_client_factures_eleve_frais_annee") >= 0) { dejaCree = true; break; }
       if (!(eFact.code === "23505" || msg.indexOf("duplicate key") >= 0)) break;   // autre erreur : reessayer ne sert a rien
     }
+    if (dejaCree) continue;
     if (!facture) { echecs.push(fee.nom + " (" + ((eFact && eFact.message) || "erreur") + ")"); continue; }
 
     await genererEcritureAutomatique(supabase, {
@@ -270,6 +286,78 @@ export async function genererFacturesEleve(supabase, { studentId, classUuid, aca
   }
   if (echecs.length) throw new Error("Factures non creees : " + echecs.join(" ; "));
   return factureIds;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Factures manquantes : un frais ajoute a une classe APRES le placement des eleves, ou un eleve place par un autre chemin que la page
+// Assignations, n'a aucune facture. La Caisse ne montre que les FACTURES de l'eleve : sans facture, ni ligne ni bouton Encaisser.
+// Regles : un frais est "manquant" pour un eleve s'il n'existe AUCUNE facture de ce frais pour lui cette annee (une facture annulee compte
+// comme traitee) ; les frais suspendus ne sont pas factures ; un eleve qui a deja des factures venant d'une AUTRE classe cette annee
+// (changement de classe) est mis a part (autreClasse) et n'est jamais facture automatiquement.
+// ---------------------------------------------------------------------------------------------------
+function morceaux(liste, n) { const r = []; for (let i = 0; i < liste.length; i += n) r.push(liste.slice(i, i + n)); return r; }
+
+// Lecture seule. studentIds (facultatif) : ne regarder que ces eleves (ils doivent etre places dans la classe) ; sinon tous les eleves places.
+export async function planFacturationClasse(supabase, { classUuid, academicYearId, studentIds }) {
+  const { data: tousFrais, error: eF } = await supabase.from("class_fees").select("*").eq("class_uuid", classUuid);
+  if (eF) throw eF;
+  const frais = (tousFrais || []).filter((f) => f.statut !== "suspendu");
+  let ids;
+  if (studentIds) ids = [...new Set(studentIds)];
+  else {
+    const places = await lireTout((a, b) => supabase.from("assignments").select("student_uuid").eq("class_uuid", classUuid).eq("academic_year_uuid", academicYearId).is("deleted_at", null).order("id").range(a, b));
+    ids = [...new Set(places.map((x) => x.student_uuid))];
+  }
+  const eleves = [];
+  for (const lot of morceaux(ids, 100)) {
+    const { data, error } = await supabase.from("students").select("id, nom, prenom, matricule").in("id", lot).is("deleted_at", null);
+    if (error) throw error;
+    for (const e of data || []) eleves.push(e);
+  }
+  const facturesDe = {};
+  for (const lot of morceaux(eleves.map((e) => e.id), 100)) {
+    const rows = await lireTout((a, b) => supabase.from("client_factures").select("id, student_uuid, class_fee_uuid").in("student_uuid", lot).eq("academic_year_uuid", academicYearId).order("id").range(a, b));
+    for (const r of rows) (facturesDe[r.student_uuid] = facturesDe[r.student_uuid] || []).push(r.class_fee_uuid);
+  }
+  const idsIci = new Set((tousFrais || []).map((f) => f.id));
+  const etrangers = new Set();
+  Object.keys(facturesDe).forEach((k) => facturesDe[k].forEach((fid) => { if (fid && !idsIci.has(fid)) etrangers.add(fid); }));
+  const classeDuFrais = {};
+  for (const lot of morceaux([...etrangers], 100)) {
+    const { data, error } = await supabase.from("class_fees").select("id, class_uuid").in("id", lot);
+    if (error) throw error;
+    (data || []).forEach((f) => { classeDuFrais[f.id] = f.class_uuid; });
+  }
+  const liste = eleves.map((e) => {
+    const deja = facturesDe[e.id] || [];
+    const dejaSet = new Set(deja);
+    const manquants = frais.filter((f) => !dejaSet.has(f.id));
+    const autreClasse = deja.some((fid) => fid && !idsIci.has(fid) && classeDuFrais[fid] && classeDuFrais[fid] !== classUuid);
+    return { id: e.id, nom: e.nom, prenom: e.prenom, matricule: e.matricule, manquants, autreClasse };
+  }).sort((a, b) => String(a.nom || "").localeCompare(String(b.nom || "")) || String(a.prenom || "").localeCompare(String(b.prenom || "")));
+  const aFacturer = liste.filter((e) => e.manquants.length > 0 && !e.autreClasse);
+  const aVerifier = liste.filter((e) => e.manquants.length > 0 && e.autreClasse);
+  const totalParMonnaie = {};
+  let nbFactures = 0;
+  aFacturer.forEach((e) => e.manquants.forEach((f) => { nbFactures++; const m = f.monnaie || "HTG"; totalParMonnaie[m] = (totalParMonnaie[m] || 0) + Number(f.montant || 0); }));
+  return { frais, nbPlaces: liste.length, complets: liste.filter((e) => e.manquants.length === 0).length, aFacturer, aVerifier, nbFactures, totalParMonnaie };
+}
+
+// Cree les factures manquantes, eleve par eleve (une erreur sur un eleve n'arrete pas les autres). eleves = plan.aFacturer.
+export async function facturerElevesManquants(supabase, { classUuid, academicYearId, eleves, nomUtilisateur, userUuid, onProgress }) {
+  let nbEleves = 0, nbFactures = 0;
+  const erreurs = [];
+  for (let i = 0; i < eleves.length; i++) {
+    const e = eleves[i];
+    try {
+      const ids = await genererFacturesEleve(supabase, { studentId: e.id, classUuid, academicYearId, nomUtilisateur, userUuid, seulementFraisIds: e.manquants.map((f) => f.id) });
+      if (ids && ids.length) { nbEleves++; nbFactures += ids.length; }
+    } catch (err) {
+      erreurs.push(((e.prenom || "") + " " + (e.nom || "")).trim() + " : " + String((err && err.message) || "erreur").replace(/^Factures non creees : /, ""));
+    }
+    if (onProgress) onProgress(i + 1, eleves.length);
+  }
+  return { eleves: nbEleves, factures: nbFactures, erreurs };
 }
 
 export async function getOrCreateCompteFournisseurUuid(supabase, fournisseurId, nomUtilisateur) {

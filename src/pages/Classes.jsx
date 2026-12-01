@@ -8,6 +8,8 @@ import StudentProfile from "../components/StudentProfile.jsx";
 import RetraitAssignation from "../components/RetraitAssignation.jsx";
 import CopierStructure from "../components/CopierStructure.jsx";
 import { chargerEffectifs, libelleEffectif } from "../effectifsStructure.js";
+import { planFacturationClasse, facturerElevesManquants } from "../accountingHelpers.js";
+import { useVerrou } from "../verrouEnvoi.js";
 import { useAccesPour } from "../accesSpecial/accesSpecialStore.js";
 import ConfirmationAccesSpecial from "../accesSpecial/ConfirmationAccesSpecial.jsx";
 
@@ -106,6 +108,13 @@ const changerModeEleves = (m) => { setModeEleves(m); try { localStorage.setItem(
   const [feeAmount, setFeeAmount] = useState("");
   const [feeCur, setFeeCur] = useState("HTG");
   const [feeDate, setFeeDate] = useState("");
+  // Facturation des eleves deja places (frais configures apres leur placement)
+  const [planFrais, setPlanFrais] = useState(null);
+  const [confirmerFact, setConfirmerFact] = useState(false);
+  const [progFact, setProgFact] = useState(null);
+  const [resFact, setResFact] = useState(null);
+  const [envoiFact, garderFact] = useVerrou();
+  const [envoiFrais, garderFrais] = useVerrou();
 
   const [feeAction, setFeeAction] = useState(null);
   const [feePassword, setFeePassword] = useState("");
@@ -273,16 +282,43 @@ if (!e && premiereSalle && nouvelleSalle) {
     }
   };
 
-  const openFees = async (c, e) => { e.stopPropagation(); setShowFees(c); await loadFees(c); };
-  const addFee = async () => {
+  const chargerPlanFrais = async (cls) => {
+    if (!dFrais.creer || !year || !cls) { setPlanFrais(null); return; }
+    setPlanFrais({ chargement: true });
+    try {
+      const supabase = getAuthedClient(token);
+      setPlanFrais(await planFacturationClasse(supabase, { classUuid: cls.id, academicYearId: year.id }));
+    } catch (e) { setPlanFrais({ erreur: (e && e.message) || "lecture impossible" }); }
+  };
+  const openFees = async (c, e) => { e.stopPropagation(); setShowFees(c); setResFact(null); setConfirmerFact(false); setPlanFrais(null); await loadFees(c); chargerPlanFrais(c); };
+  const addFee = garderFrais(async () => {
     if (!dFrais.creer || !feeName) return;
     const supabase = getAuthedClient(token);
     const { error: e } = await supabase.from("class_fees").insert({
       nom: feeName, montant: Number(feeAmount) || 0, monnaie: feeCur, date_echeance: feeDate || null,
       class_uuid: showFees.id, statut: "actif", modified_by: user.username
     });
-    if (!e) { setFeeName(""); setFeeAmount(""); setFeeDate(""); loadFees(showFees); }
-  };
+    if (!e) { setFeeName(""); setFeeAmount(""); setFeeDate(""); setResFact(null); await loadFees(showFees); chargerPlanFrais(showFees); }
+  });
+  // Crée les factures manquantes des élèves déjà placés. Le plan est relu juste avant : si les chiffres ont changé depuis l'affichage, on s'arrête et on redemande.
+  const lancerFacturation = garderFact(async () => {
+    if (!dFrais.creer || !showFees || !year) return;
+    setResFact(null);
+    try {
+      const supabase = getAuthedClient(token);
+      const frais = await planFacturationClasse(supabase, { classUuid: showFees.id, academicYearId: year.id });
+      if (!planFrais || !planFrais.aFacturer || frais.nbFactures !== planFrais.nbFactures || frais.aFacturer.length !== planFrais.aFacturer.length) {
+        setPlanFrais(frais); setConfirmerFact(false);
+        setResFact({ info: "Les chiffres ont changé depuis l'affichage (" + frais.nbFactures + " facture(s) pour " + frais.aFacturer.length + " élève(s)). Vérifiez, puis confirmez de nouveau." });
+        return;
+      }
+      setProgFact({ fait: 0, total: frais.aFacturer.length });
+      const r = await facturerElevesManquants(supabase, { classUuid: showFees.id, academicYearId: year.id, eleves: frais.aFacturer, nomUtilisateur: user.username, userUuid: user.id, onProgress: (fait, total) => setProgFact({ fait, total }) });
+      setResFact(r);
+    } catch (e) { setResFact({ eleves: 0, factures: 0, erreurs: [(e && e.message) || "Erreur"] }); }
+    setProgFact(null); setConfirmerFact(false);
+    chargerPlanFrais(showFees);
+  });
   const updateFeeDate = async (feeId, date) => {
     if (!dFrais.modifier) return;
     const supabase = getAuthedClient(token);
@@ -336,6 +372,7 @@ if (!e && premiereSalle && nouvelleSalle) {
   };
 
   const fmt = (n) => Number(n || 0).toLocaleString();
+  const texteTotal = (t) => Object.keys(t || {}).map((m) => fmt(t[m]) + " " + m).join(" + ") || "0 HTG";
   const pastille = (n) => (effectifs ? <span className={"badge " + (n > 0 ? "badge-blue" : "badge-gray")} style={{ fontSize: "13px" }} data-testid="effectif">{libelleEffectif(n)}</span> : null);
   let ligneEffectif = "";
   if (effectifs) {
@@ -499,7 +536,7 @@ if (!e && premiereSalle && nouvelleSalle) {
               <select value={feeCur} onChange={(e) => setFeeCur(e.target.value)}>
                 <option value="HTG">HTG</option><option value="USD">USD</option>
               </select>
-              <button className="btn-primary" onClick={addFee}>Ajouter</button>
+              <button className="btn-primary" onClick={addFee} disabled={envoiFrais}>{envoiFrais ? "Ajout..." : "Ajouter"}</button>
             </div>
             )}
             <table className="data-table" style={{ marginTop: "14px" }}>
@@ -524,6 +561,50 @@ if (!e && premiereSalle && nouvelleSalle) {
                 ))}
               </tbody>
             </table>
+            {dFrais.creer && planFrais && (
+              <div style={{ marginTop: "16px" }}>
+                {planFrais.chargement && <p style={{ fontSize: "13px", color: "var(--text-dim)" }}>Vérification des factures des élèves placés…</p>}
+                {planFrais.erreur && <p style={{ fontSize: "13px", color: "var(--err)" }}>Vérification des factures impossible : {planFrais.erreur}</p>}
+                {!planFrais.chargement && !planFrais.erreur && planFrais.frais.length > 0 && planFrais.aFacturer.length === 0 && planFrais.aVerifier.length === 0 && (
+                  <p style={{ fontSize: "13px", color: "var(--ok)" }}>{planFrais.nbPlaces === 0 ? "Aucun élève n'est placé dans cette classe cette année." : "Les " + planFrais.nbPlaces + " élève(s) placé(s) dans cette classe sont facturés pour tous les frais actifs."}</p>
+                )}
+                {!planFrais.chargement && !planFrais.erreur && planFrais.aFacturer.length > 0 && (
+                  <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: "10px", padding: "14px" }}>
+                    <p style={{ fontSize: "13px", color: "#92400e", margin: "0 0 10px" }}>
+                      <strong>{planFrais.aFacturer.length} élève(s)</strong> déjà placé(s) dans cette classe ne sont pas facturés ({planFrais.nbFactures} facture(s), {texteTotal(planFrais.totalParMonnaie)} avant réductions).
+                      Les frais ont été configurés après leur placement : tant que la facture n'existe pas, la Caisse n'affiche pas le frais et ne peut pas l'encaisser.
+                    </p>
+                    {!confirmerFact && !progFact && <button className="btn-primary" onClick={() => setConfirmerFact(true)}>Facturer les élèves déjà placés</button>}
+                    {confirmerFact && !progFact && (
+                      <div>
+                        <p style={{ fontSize: "13px", margin: "0 0 10px" }}>Créer <strong>{planFrais.nbFactures} facture(s)</strong> pour <strong>{planFrais.aFacturer.length} élève(s)</strong>, total <strong>{texteTotal(planFrais.totalParMonnaie)}</strong> (réductions éventuelles appliquées) ? Les écritures comptables sont créées comme à l'assignation.</p>
+                        <div style={{ display: "flex", gap: "10px" }}>
+                          <button className="btn-gray-cancel btn-sm" onClick={() => setConfirmerFact(false)} disabled={envoiFact}>Annuler</button>
+                          <button className="btn-primary" onClick={lancerFacturation} disabled={envoiFact}>{envoiFact ? "Facturation..." : "Oui, facturer"}</button>
+                        </div>
+                      </div>
+                    )}
+                    {progFact && <p style={{ fontSize: "13px", margin: 0 }}>Facturation en cours : {progFact.fait} / {progFact.total}…</p>}
+                  </div>
+                )}
+                {!planFrais.chargement && !planFrais.erreur && planFrais.aVerifier.length > 0 && (
+                  <p style={{ fontSize: "12px", color: "var(--text-dim)", marginTop: "10px" }}>{planFrais.aVerifier.length} élève(s) ont déjà des factures d'une autre classe cette année (changement de classe) : ils ne sont pas inclus, à décider avec l'administration.</p>
+                )}
+                {resFact && (
+                  <div style={{ marginTop: "10px", fontSize: "13px" }}>
+                    {resFact.info && <p style={{ color: "#92400e", margin: 0 }}>{resFact.info}</p>}
+                    {resFact.factures !== undefined && !resFact.info && <p style={{ color: "var(--ok)", margin: 0 }}>Terminé : {resFact.factures} facture(s) créée(s) pour {resFact.eleves} élève(s).</p>}
+                    {resFact.erreurs && resFact.erreurs.length > 0 && (
+                      <div style={{ color: "var(--err)", marginTop: "6px" }}>
+                        <strong>À vérifier ({resFact.erreurs.length}) :</strong>
+                        <ul style={{ margin: "4px 0 0 18px" }}>{resFact.erreurs.slice(0, 8).map((m, i) => <li key={i}>{m}</li>)}</ul>
+                        {resFact.erreurs.length > 8 && <div>… et {resFact.erreurs.length - 8} autre(s).</div>}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

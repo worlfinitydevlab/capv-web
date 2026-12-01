@@ -13,7 +13,8 @@ import MiscFees from "./MiscFees.jsx";
 import StoreSale from "./StoreSale.jsx";
 import CaisseDecaissement from "./CaisseDecaissement.jsx";
 import ProgramPay from "./ProgramPay.jsx";
-import { genererEcritureEncaissement, genererEcritureAutomatique, getSousCaisseCompteComptable, getOrCreateCompteClientUuid } from "../accountingHelpers.js";
+import { genererEcritureEncaissement, genererEcritureAutomatique, getSousCaisseCompteComptable, getOrCreateCompteClientUuid, genererFacturesEleve, planFacturationClasse } from "../accountingHelpers.js";
+import { useVerrou } from "../verrouEnvoi.js";
 
 export default function Cashier() {
   const { token, user } = useAuth();
@@ -43,6 +44,8 @@ export default function Cashier() {
   const [lastReceipt, setLastReceipt] = useState(null);
   const [receiptPreview, setReceiptPreview] = useState(null);
   const [paying, setPaying] = useState(false);
+  const [envoiFact, garderFact] = useVerrou();
+  const [confirmFact, setConfirmFact] = useState(false);
   const [rapport, setRapport] = useState(null);
   const [rapPeriode, setRapPeriode] = useState("jour");
   const [rapScope, setRapScope] = useState("mine");
@@ -166,7 +169,7 @@ export default function Cashier() {
   }, [search, currentYear]);
 
   const selectStudent = async (s) => {
-    setSearch(""); setResults([]); setError("");
+    setSearch(""); setResults([]); setError(""); setConfirmFact(false);
     await loadSituation(s.id);
     await loadHistory(s.id);
   };
@@ -196,12 +199,32 @@ export default function Cashier() {
       };
     });
 
+    // Frais de la classe sans facture pour cet eleve (frais configures apres son placement) : la verification ne bloque jamais la Caisse
+    let manquants = [], autreClasse = false;
+    try {
+      const plan = await planFacturationClasse(supabase, { classUuid: asg.class_uuid, academicYearId: currentYear.id, studentIds: [studentId] });
+      const moi = plan.aFacturer[0] || plan.aVerifier[0];
+      if (moi) { manquants = moi.manquants; autreClasse = moi.autreClasse; }
+    } catch (e3) { /* ignore */ }
+
     setSituation({
-      student, assigned: true,
+      student, assigned: true, classUuid: asg.class_uuid, manquants, autreClasse,
       section: sec ? sec.nom : "", classe: cls ? cls.nom : "", salle: room ? room.nom : "",
       fees: feesWithBalance
     });
   };
+
+  // Cree les factures manquantes de CET eleve (meme fonction que la page Assignations), puis recharge sa situation
+  const facturerCetEleve = garderFact(async () => {
+    if (!dFrais.creer || !situation || !situation.manquants || situation.manquants.length === 0 || situation.autreClasse) return;
+    setError("");
+    try {
+      const supabase = getAuthedClient(token);
+      await genererFacturesEleve(supabase, { studentId: situation.student.id, classUuid: situation.classUuid, academicYearId: currentYear.id, nomUtilisateur: user.username, userUuid: user.id, seulementFraisIds: situation.manquants.map((f) => f.id) });
+    } catch (e) { setError("Facturation : " + String((e && e.message) || "erreur").replace(/^Factures non creees : /, "")); }
+    setConfirmFact(false);
+    await loadSituation(situation.student.id);
+  });
 
   const loadHistory = async (studentId) => {
     const supabase = getAuthedClient(token);
@@ -640,12 +663,32 @@ export default function Cashier() {
                 </div>
               </div>
 
+              {situation.assigned && situation.manquants && situation.manquants.length > 0 && (
+                <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: "10px", padding: "14px", marginBottom: "16px" }}>
+                  <p style={{ margin: "0 0 10px", fontSize: "14px", color: "#92400e" }}>
+                    <strong>Cet élève n'est pas encore facturé</strong> pour : {situation.manquants.map((f) => f.nom + " (" + fmt(f.montant) + " " + (f.monnaie || "HTG") + ")").join(", ")}.{" "}
+                    {situation.autreClasse
+                      ? "Il a déjà des factures d'une autre classe cette année : l'administration doit décider avant de le facturer."
+                      : "Ces frais ont été configurés après son placement dans la classe : sans facture, la Caisse ne peut pas les encaisser."}
+                  </p>
+                  {!situation.autreClasse && dFrais.creer && !confirmFact && <button className="btn-sm btn-green" onClick={() => setConfirmFact(true)}>Facturer cet élève maintenant</button>}
+                  {!situation.autreClasse && dFrais.creer && confirmFact && (
+                    <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+                      <span style={{ fontSize: "13px" }}>Créer <strong>{situation.manquants.length} facture(s)</strong> pour cet élève ?</span>
+                      <button className="btn-gray-cancel btn-sm" onClick={() => setConfirmFact(false)} disabled={envoiFact}>Annuler</button>
+                      <button className="btn-sm btn-green" onClick={facturerCetEleve} disabled={envoiFact}>{envoiFact ? "Facturation..." : "Oui, facturer"}</button>
+                    </div>
+                  )}
+                  {!situation.autreClasse && !dFrais.creer && <p style={{ margin: 0, fontSize: "13px", color: "#92400e" }}>Demandez à un administrateur de le facturer (Classes &amp; Sections &gt; Gérer les frais &gt; « Facturer les élèves déjà placés »).</p>}
+                </div>
+              )}
+
               {situation.assigned && (
                 <div className="table-card" style={{ marginBottom: "24px" }}>
                   <table className="data-table">
                     <thead><tr><th>Frais</th><th>Montant</th><th>Paye</th><th>Restant</th><th>Echeance</th><th>Action</th></tr></thead>
                     <tbody>
-                      {situation.fees.length === 0 && <tr><td colSpan="6" className="table-empty">Aucun frais defini pour cette classe.</td></tr>}
+                      {situation.fees.length === 0 && <tr><td colSpan="6" className="table-empty">{situation.manquants && situation.manquants.length > 0 ? "Aucune facture pour cet élève : voir l'avis ci-dessus." : "Aucun frais actif défini pour cette classe."}</td></tr>}
                       {situation.fees.map((f) => (
                         <tr key={f.facture_id}>
                           <td><strong>{f.nom}</strong></td>
