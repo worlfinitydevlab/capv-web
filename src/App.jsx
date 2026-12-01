@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "./AuthContext.jsx";
 import Login from "./pages/Login.jsx";
-import Layout from "./components/Layout.jsx";
+import Layout, { IDS_PAGES } from "./components/Layout.jsx";
+import { useDevice } from "./DeviceContext.jsx";
+import { memoireRapideLocale } from "./memoireRapide.js";
+import { pageDeLUrl, ecrirePageUrl, effacerPageUrl } from "./pageUrl.js";
 import Dashboard from "./pages/Dashboard.jsx";
 import Sales from "./pages/Sales.jsx";
 import Students from "./pages/Students.jsx";
@@ -62,12 +65,23 @@ import { signalerPage } from "./accesSpecial/accesSpecialStore.js";
 
 export default function App() {
   const { user, loading } = useAuth();
-  const [page, setPage] = useState("dashboard");
+  // Appareil avec "Memoire rapide" (accorde par l'administrateur dans Appareils) : apres F5 on rouvre le module qui etait ouvert, memorise dans l'adresse.
+  // Les autres appareils reviennent au tableau de bord comme avant.
+  const [page, setPage] = useState(() => (memoireRapideLocale() && pageDeLUrl(IDS_PAGES)) || "dashboard");
+  const appareil = useDevice();
+  const memoireRapide = !!(appareil && appareil.memoireRapide);
   const { espace } = useEspace();
   const permissions = usePermissions();
   const droitsSig = permissions ? permissions.droitsSig : "";
   // Acces special a droits temporaires : chaque page ouverte grace a ces droits entre dans le rapport (accesSpecial/accesSpecialStore.js)
   useEffect(() => { signalerPage(page, espace); }, [page, espace, droitsSig]);
+  // L'adresse suit le module ouvert (#/espace/page), seulement avec "Memoire rapide". Sans ce privilege, ou session fermee (deconnexion, inactivite) : adresse effacee
+  useEffect(() => {
+    if (loading) return;
+    if (!user) { setPage("dashboard"); effacerPageUrl(); return; }
+    if (!memoireRapide) { effacerPageUrl(); return; }
+    ecrirePageUrl(espace, page);
+  }, [loading, user, memoireRapide, page, espace]);
 
   if (loading) return null;
   if (!user) return <Login />;

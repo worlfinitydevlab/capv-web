@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "./supabaseClient.js";
+import { espaceDeLUrl } from "./pageUrl.js";
+import { memoireRapideLocale } from "./memoireRapide.js";
 
 export const ESPACES = {
   discipline: {
@@ -53,7 +55,14 @@ function lireLocal() {
   } catch (e) { return "finance"; }
 }
 
-let etat = { actifs: TOUS.slice(), espace: "finance", transition: null, apercu: null, utilisateur: null, permis: null, refus: null };
+// Appareil avec "Memoire rapide" (voir memoireRapide.js) : apres F5, l'espace note dans l'adresse (#/espace/page) prime sur le dernier espace memorise,
+// et on demarre directement dans cet espace. Autre appareil : comportement d'origine (demarrage en "finance", puis bascule).
+const MEMOIRE = memoireRapideLocale();
+if (MEMOIRE) {
+  try { const e = espaceDeLUrl(); if (e) window.localStorage.setItem(CLE_LOCAL, e); } catch (err) {}
+}
+
+let etat = { actifs: TOUS.slice(), espace: MEMOIRE ? lireLocal() : "finance", transition: null, apercu: null, utilisateur: null, permis: null, refus: null };
 const abonnes = new Set();
 
 function appliquer() {

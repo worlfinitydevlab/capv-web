@@ -5,7 +5,8 @@ import { useDevice } from "../DeviceContext.jsx";
 
 const CAPABILITY_LABELS = {
   caisse: "Caisse (encaissement des frais)",
-  livraison: "Livraison (sortie de marchandise)"
+  livraison: "Livraison (sortie de marchandise)",
+  memoire_rapide: "Memoire rapide (F5 garde le module ouvert)"
 };
 
 export default function Devices() {
@@ -115,7 +116,7 @@ export default function Devices() {
     <div className="page">
       <div className="page-header">
         <h1 className="page-title">Appareils autorises</h1>
-        <p className="page-subtitle">Gerez quels appareils peuvent utiliser la Caisse et la Livraison, independamment des permissions de role.</p>
+        <p className="page-subtitle">Gerez quels appareils peuvent utiliser la Caisse, la Livraison et la Memoire rapide, independamment des permissions de role.</p>
       </div>
 
       {error && <div className="login-error" style={{ maxWidth: "500px", marginBottom: "16px" }}>{error}</div>}
@@ -172,6 +173,7 @@ export default function Devices() {
                   <span style={{ fontSize: "14px" }}>{lbl}</span>
                 </label>
               ))}
+              <p style={{ fontSize: "12px", color: "var(--text-dim)", margin: "6px 0 0" }}>Memoire rapide : a reserver aux appareils de confiance. Un appareil sans cette capacite ne garde rien et revient au tableau de bord apres F5.</p>
             </div>
             <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "10px", padding: "14px", marginBottom: "18px" }}>
               <p style={{ fontSize: "12px", color: "#991b1b", margin: "0 0 10px" }}>Confirmez avec votre mot de passe pour appliquer ces changements.</p>

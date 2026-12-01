@@ -5,6 +5,7 @@ import { useSettings } from "../SettingsContext.jsx";
 import { usePermissions } from "../PermissionsContext.jsx";
 import { peutOuvrir } from "../permissionsCatalog.js";
 import { useEspace, definirActifs, definirUtilisateur, definirPermis } from "../espaceStore.js";
+import { useDevice } from "../DeviceContext.jsx";
 import EspaceSwitch from "./EspaceSwitch.jsx";
 import BandeauAccesSpecial from "../accesSpecial/BandeauAccesSpecial.jsx";
 import CloucheSujets from "../sujets/CloucheSujets.jsx";
@@ -98,6 +99,8 @@ const MENU = [
 ];
 
 const ALL_MENU_ITEMS = MENU.flatMap((g) => g.items);
+// Pages connues du menu : sert a verifier la page lue dans l'adresse apres un rafraichissement (appareil avec Memoire rapide)
+export const IDS_PAGES = ALL_MENU_ITEMS.map((m) => m.id);
 
 export default function Layout({ children, current, onNavigate }) {
   const { user, logout } = useAuth();
@@ -106,7 +109,15 @@ export default function Layout({ children, current, onNavigate }) {
   const { espace } = useEspace();
   const modulesActifs = settings && settings.modules_actifs;
   React.useEffect(() => { definirActifs(modulesActifs); }, [modulesActifs]);
-  React.useEffect(() => { onNavigate("dashboard"); }, [espace]);
+  // Tableau de bord a chaque changement d'espace. Au demarrage (donc apres F5) aussi, SAUF sur un appareil avec "Memoire rapide" : il garde son module
+  const appareil = useDevice();
+  const memoireRapide = !!(appareil && appareil.memoireRapide);
+  const espaceVu = React.useRef(espace);
+  React.useEffect(() => {
+    if (memoireRapide && espaceVu.current === espace) return;
+    espaceVu.current = espace;
+    onNavigate("dashboard");
+  }, [espace]);
   React.useEffect(() => { definirUtilisateur(user); }, [user]);
   // Espaces ou le role a au moins un droit "voir" (l'Administrateur et le compte Worlfinity : tous)
   React.useEffect(() => {
