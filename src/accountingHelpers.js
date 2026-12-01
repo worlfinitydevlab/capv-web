@@ -186,20 +186,45 @@ export function calculerReductions(reductions, feesList) {
   return parFrais;
 }
 
-export async function getOrCreateCompteClientUuid(supabase, studentId, nomUtilisateur) {
+// Plus grand numero deja pris sous le compte 1100 (1100.N). Lecture COMPLETE par pages de 1000 : une lecture simple s'arrete a 1000 lignes,
+// sous-estime le numero et fait refuser la creation par la base (numero deja pris) des que l'ecole a plus de 1000 comptes clients.
+async function plusGrandNumeroCompteClient(supabase, compteParentId) {
+  const lignes = await lireTout((a, b) => supabase.from("comptes_comptables").select("numero").eq("compte_parent_uuid", compteParentId).order("id").range(a, b));
+  let maxSeq = 0;
+  lignes.forEach((e) => { const parts = String(e.numero || "").split("."); if (parts.length === 2) { const n = parseInt(parts[1]); if (n > maxSeq) maxSeq = n; } });
+  return maxSeq;
+}
+
+// options.lancerErreur : au lieu de renvoyer null en silence, leve une erreur qui dit pourquoi (utilise par la facturation).
+// Sans l'option, le comportement des autres appelants (Caisse : encaissement) ne change pas : null si le compte ne peut pas etre cree.
+export async function getOrCreateCompteClientUuid(supabase, studentId, nomUtilisateur, options) {
+  const lancer = !!(options && options.lancerErreur);
+  const echec = (msg) => { if (lancer) throw new Error("Compte client de l'eleve impossible a creer : " + msg); return null; };
   const { data: student } = await supabase.from("students").select("*").eq("id", studentId).maybeSingle();
-  if (!student) return null;
+  if (!student) return echec("eleve introuvable");
   if (student.compte_comptable_uuid) return student.compte_comptable_uuid;
 
   const compteParentId = await getCompteComptableByNumero(supabase, "1100");
-  const { data: enfants } = await supabase.from("comptes_comptables").select("numero").eq("compte_parent_uuid", compteParentId);
-  let maxSeq = 0;
-  (enfants || []).forEach((e) => { const parts = e.numero.split("."); if (parts.length === 2) { const n = parseInt(parts[1]); if (n > maxSeq) maxSeq = n; } });
-  const numero = "1100." + (maxSeq + 1);
-  const { data: compte, error: eCompte } = await supabase.from("comptes_comptables").insert({ numero, nom: student.prenom + " " + student.nom, type: "actif", compte_parent_uuid: compteParentId, modified_by: nomUtilisateur }).select().single();
-  if (eCompte) return null;
-  await supabase.from("students").update({ compte_comptable_uuid: compte.id }).eq("id", studentId);
-  return compte.id;
+  if (!compteParentId) return echec("le compte 1100 (comptes clients) est introuvable");
+  let derniere = null;
+  for (let essai = 0; essai < 6; essai++) {
+    let maxSeq;
+    try { maxSeq = await plusGrandNumeroCompteClient(supabase, compteParentId); } catch (e) { return echec((e && e.message) || "lecture des comptes impossible"); }
+    const numero = "1100." + (maxSeq + 1);
+    const { data: compte, error: eCompte } = await supabase.from("comptes_comptables").insert({ numero, nom: student.prenom + " " + student.nom, type: "actif", compte_parent_uuid: compteParentId, modified_by: nomUtilisateur }).select().single();
+    if (!eCompte) {
+      const { error: eLien } = await supabase.from("students").update({ compte_comptable_uuid: compte.id }).eq("id", studentId);
+      if (eLien && lancer) return echec("le compte " + numero + " a ete cree mais n'a pas pu etre relie a l'eleve (" + eLien.message + ")");
+      return compte.id;
+    }
+    derniere = eCompte;
+    const msg = String(eCompte.message || "");
+    if (!(eCompte.code === "23505" || msg.indexOf("duplicate key") >= 0)) break;   // autre erreur : reessayer ne sert a rien
+    // Numero pris entre-temps (autre poste) : le compte de cet eleve vient peut-etre d'etre cree ; sinon on recalcule le numero et on recommence
+    const { data: relu } = await supabase.from("students").select("compte_comptable_uuid").eq("id", studentId).maybeSingle();
+    if (relu && relu.compte_comptable_uuid) return relu.compte_comptable_uuid;
+  }
+  return echec((derniere && derniere.message) || "creation refusee");
 }
 
 // seulementFraisIds (facultatif) : ne facturer QUE ces frais, et seulement ceux qui n'ont pas deja de facture pour cet eleve cette annee (relu juste avant d'ecrire)
@@ -207,7 +232,7 @@ export async function genererFacturesEleve(supabase, { studentId, classUuid, aca
   const { data: student } = await supabase.from("students").select("*").eq("id", studentId).maybeSingle();
   if (!student) return [];
 
-  const compteClientUuid = await getOrCreateCompteClientUuid(supabase, studentId, nomUtilisateur);
+  const compteClientUuid = await getOrCreateCompteClientUuid(supabase, studentId, nomUtilisateur, { lancerErreur: true });   // erreur claire au lieu d'un oubli silencieux des factures
   if (!compteClientUuid) return [];
 
   const { data: fees } = await supabase.from("class_fees").select("*").eq("class_uuid", classUuid);
