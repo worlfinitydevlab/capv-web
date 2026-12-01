@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
 import { useDroit } from "../PermissionsContext.jsx";
+import { lireToutes, trierComptes, sansAccentMin } from "../comptesOutils.js";
 
 export default function Ecritures() {
   const { token, user } = useAuth();
@@ -17,6 +18,7 @@ export default function Ecritures() {
   const [saving, setSaving] = useState(false);
 
   const [glCompteId, setGlCompteId] = useState("");
+  const [glFiltre, setGlFiltre] = useState("");
   const [glData, setGlData] = useState(null);
 
   const [balanceData, setBalanceData] = useState(null);
@@ -37,12 +39,17 @@ export default function Ecritures() {
   const loadComptes = async () => {
     if (!token) return;
     const supabase = getAuthedClient(token);
-    const { data } = await supabase.from("comptes_comptables").select("*").order("numero");
-    setComptes(data || []);
+    try {
+      // Lecture complete par pages (le serveur s'arrete a 1000 lignes)
+      const data = await lireToutes(supabase, "comptes_comptables", "*");
+      setComptes(trierComptes(data));
+    } catch (e) { setError("Lecture des comptes impossible : " + ((e && e.message) || "erreur")); }
   };
   useEffect(() => { loadEcritures(); loadComptes(); }, [token]);
 
   const comptesActifs = comptes.filter((c) => c.compte_parent_uuid && c.statut === "actif");
+  const motGl = sansAccentMin(glFiltre);
+  const comptesGl = (motGl ? comptesActifs.filter((c) => sansAccentMin(c.numero + " " + c.nom).indexOf(motGl) >= 0) : comptesActifs).filter((c, i) => i < 300 || c.id === glCompteId);
 
   const openNew = () => {
     if (!dEcr.creer) return;
@@ -91,7 +98,9 @@ export default function Ecritures() {
     if (!compteId) { setGlData(null); return; }
     const supabase = getAuthedClient(token);
     const { data: compte } = await supabase.from("comptes_comptables").select("*").eq("id", compteId).single();
-    const { data: ls } = await supabase.from("lignes_ecriture").select("*, ecritures_comptables(reference, date_ecriture, description, origine_type)").eq("compte_uuid", compteId);
+    let ls = [];
+    try { ls = await lireToutes(supabase, "lignes_ecriture", "*, ecritures_comptables(reference, date_ecriture, description, origine_type)", (q) => q.eq("compte_uuid", compteId)); }
+    catch (e) { setError("Lecture des mouvements impossible : " + ((e && e.message) || "erreur")); setGlData(null); return; }
     const sorted = (ls || []).slice().sort((a, b) => {
       const da = (a.ecritures_comptables && a.ecritures_comptables.date_ecriture) || "";
       const db = (b.ecritures_comptables && b.ecritures_comptables.date_ecriture) || "";
@@ -115,13 +124,17 @@ export default function Ecritures() {
 
   const loadBalance = async () => {
     const supabase = getAuthedClient(token);
-    const { data: comptesLeaf } = await supabase.from("comptes_comptables").select("*").not("compte_parent_uuid", "is", null).order("numero");
-    const { data: allLignes } = await supabase.from("lignes_ecriture").select("compte_uuid, debit, credit");
+    let comptesLeaf = [], allLignes = [];
+    try {
+      comptesLeaf = trierComptes(await lireToutes(supabase, "comptes_comptables", "*", (q) => q.not("compte_parent_uuid", "is", null)));
+      allLignes = await lireToutes(supabase, "lignes_ecriture", "compte_uuid, debit, credit");
+    } catch (e) { setError("Calcul de la balance impossible : " + ((e && e.message) || "erreur")); return; }
+    const totaux = {};
+    allLignes.forEach((l) => { const t = totaux[l.compte_uuid] || (totaux[l.compte_uuid] = { d: 0, c: 0 }); t.d += Number(l.debit || 0); t.c += Number(l.credit || 0); });
     let totalDebiteur = 0, totalCrediteur = 0;
-    const rows = (comptesLeaf || []).map((c) => {
-      const mesLignes = (allLignes || []).filter((l) => l.compte_uuid === c.id);
-      const d = mesLignes.reduce((s, l) => s + Number(l.debit), 0);
-      const cr = mesLignes.reduce((s, l) => s + Number(l.credit), 0);
+    const rows = comptesLeaf.map((c) => {
+      const d = (totaux[c.id] || { d: 0 }).d;
+      const cr = (totaux[c.id] || { c: 0 }).c;
       const soldeDebiteur = ["actif", "charges"].includes(c.type);
       const solde = soldeDebiteur ? (d - cr) : (cr - d);
       let colDebit = 0, colCredit = 0;
@@ -181,9 +194,10 @@ export default function Ecritures() {
         <div>
           <div className="form-group" style={{ maxWidth: "400px", marginBottom: "16px" }}>
             <label>Compte</label>
+            <input type="search" value={glFiltre} onChange={(e) => setGlFiltre(e.target.value)} placeholder="Rechercher un compte (numero ou nom)..." style={{ marginBottom: "6px" }} />
             <select value={glCompteId} onChange={(e) => loadGrandLivre(e.target.value)}>
-              <option value="">-- Choisir un compte --</option>
-              {comptesActifs.map((c) => <option key={c.id} value={c.id}>{c.numero} - {c.nom}</option>)}
+              <option value="">-- Choisir un compte ({comptesGl.length} affiche(s) sur {comptesActifs.length}) --</option>
+              {comptesGl.map((c) => <option key={c.id} value={c.id}>{c.numero} - {c.nom}</option>)}
             </select>
           </div>
           {glData && (

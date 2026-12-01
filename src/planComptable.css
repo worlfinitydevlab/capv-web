@@ -1,0 +1,27 @@
+/* Plan comptable (dossiers par classe), fiche d'un compte, eleves d'un frais : standard Worlf */
+.pc-outils { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pc-outils .wf-bascule { flex: 0 1 auto; }
+.pc-outils .wf-bascule button { flex: 0 0 auto; }
+.pc-defile { max-height: 52vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.pc-defile .data-table thead th { position: sticky; top: 0; background: var(--card); z-index: 1; }
+.pc-defile .data-table tfoot td { position: sticky; bottom: 0; background: var(--bg-soft); border-top: 1px solid var(--line); padding: 10px 12px; }
+.pc-droite { text-align: right; white-space: nowrap; }
+.pc-titre { margin: 4px 0 8px; font-size: 14px; color: var(--navy); }
+.pc-note { margin: 4px 0; font-size: 12px; color: var(--text-dim); line-height: 1.5; }
+.pc-lien { background: none; border: none; padding: 0; margin-left: 8px; color: var(--accent); cursor: pointer; font: inherit; font-weight: 600; text-decoration: underline; }
+.pc-cliquable { cursor: pointer; }
+.pc-detail td { background: var(--bg-soft); padding: 10px 14px; }
+.pc-interne { margin-top: 6px; background: var(--card); }
+
+/* Arbre du plan comptable */
+.pc-arbre .pc-ligne td { vertical-align: middle; }
+.pc-nom { display: inline-flex; align-items: center; gap: 8px; }
+.pc-chevron { width: 22px; height: 22px; border: none; border-radius: 6px; background: transparent; color: var(--text-dim); cursor: pointer; font-size: 14px; line-height: 1; padding: 0; }
+.pc-chevron:hover { background: var(--bg-soft); color: var(--navy); }
+.pc-chevron-vide { display: inline-block; width: 22px; }
+.pc-compte { background: none; border: none; padding: 0; cursor: pointer; font: inherit; color: inherit; text-align: left; }
+.pc-compte:hover strong, .pc-compte:hover { color: var(--accent); }
+.pc-dossier td { background: var(--bg-soft); }
+.pc-dossier .pc-dossier-nom { font-weight: 700; color: var(--navy); }
+.pc-marque { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; background: #dbeafe; color: var(--accent); }
+.pc-resultats .pc-cliquable:hover { background: var(--bg-soft); }

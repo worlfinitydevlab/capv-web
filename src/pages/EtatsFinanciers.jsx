@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireToutes } from "../comptesOutils.js";
 
 export default function EtatsFinanciers() {
   const { token } = useAuth();
@@ -9,6 +10,7 @@ export default function EtatsFinanciers() {
   const [resultat, setResultat] = useState(null);
   const [dateDebut, setDateDebut] = useState("");
   const [dateFin, setDateFin] = useState("");
+  const [erreurLecture, setErreurLecture] = useState("");
 
   const computeSoldeCompte = (compte, lignesByCompte) => {
     const lignes = lignesByCompte[compte.id] || [];
@@ -20,8 +22,14 @@ export default function EtatsFinanciers() {
 
   const loadBilan = async () => {
     const supabase = getAuthedClient(token);
-    const { data: comptes } = await supabase.from("comptes_comptables").select("*").eq("statut", "actif").not("compte_parent_uuid", "is", null).order("numero");
-    const { data: lignes } = await supabase.from("lignes_ecriture").select("*");
+    let comptes = [], lignes = [];
+    try {
+      // Lecture complete par pages : le serveur s'arrete a 1000 lignes, ce qui faussait les totaux des que la comptabilite depassait 1000 lignes
+      comptes = await lireToutes(supabase, "comptes_comptables", "*", (q) => q.eq("statut", "actif").not("compte_parent_uuid", "is", null));
+      comptes.sort((x, y) => String(x.numero).localeCompare(String(y.numero), undefined, { numeric: true }));
+      lignes = await lireToutes(supabase, "lignes_ecriture", "*");
+      setErreurLecture("");
+    } catch (e) { setErreurLecture("Lecture de la comptabilite impossible : " + ((e && e.message) || "erreur") + ". Les etats ne sont pas affiches pour ne pas montrer de faux totaux."); return; }
     const lignesByCompte = {};
     (lignes || []).forEach((l) => {
       if (!lignesByCompte[l.compte_uuid]) lignesByCompte[l.compte_uuid] = [];
@@ -52,8 +60,13 @@ export default function EtatsFinanciers() {
 
   const loadResultat = async () => {
     const supabase = getAuthedClient(token);
-    const { data: comptes } = await supabase.from("comptes_comptables").select("*").eq("statut", "actif").not("compte_parent_uuid", "is", null).in("type", ["produits", "charges"]).order("numero");
-    const { data: lignes } = await supabase.from("lignes_ecriture").select("*, ecritures_comptables(date_ecriture)");
+    let comptes = [], lignes = [];
+    try {
+      comptes = await lireToutes(supabase, "comptes_comptables", "*", (q) => q.eq("statut", "actif").not("compte_parent_uuid", "is", null).in("type", ["produits", "charges"]));
+      comptes.sort((x, y) => String(x.numero).localeCompare(String(y.numero), undefined, { numeric: true }));
+      lignes = await lireToutes(supabase, "lignes_ecriture", "*, ecritures_comptables(date_ecriture)");
+      setErreurLecture("");
+    } catch (e) { setErreurLecture("Lecture de la comptabilite impossible : " + ((e && e.message) || "erreur") + ". Les etats ne sont pas affiches pour ne pas montrer de faux totaux."); return; }
     let filteredLignes = lignes || [];
     if (dateDebut) filteredLignes = filteredLignes.filter((l) => l.ecritures_comptables && l.ecritures_comptables.date_ecriture >= dateDebut);
     if (dateFin) filteredLignes = filteredLignes.filter((l) => l.ecritures_comptables && l.ecritures_comptables.date_ecriture <= dateFin);
@@ -83,6 +96,7 @@ export default function EtatsFinanciers() {
         </div>
       </div>
 
+      {erreurLecture && <div className="login-error" style={{ marginBottom: "16px" }}>{erreurLecture}</div>}
       <div style={{ display: "flex", gap: "10px", marginBottom: "22px" }}>
         <button className={tab === "bilan" ? "btn-primary btn-sm" : "btn-gray-cancel btn-sm"} onClick={() => setTab("bilan")}>Bilan</button>
         <button className={tab === "resultat" ? "btn-primary btn-sm" : "btn-gray-cancel btn-sm"} onClick={() => setTab("resultat")}>Compte de resultat</button>

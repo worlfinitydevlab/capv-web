@@ -7,6 +7,7 @@ import { verifierSection, verifierClasse, verifierSalle, demanderDoublon } from 
 import StudentProfile from "../components/StudentProfile.jsx";
 import RetraitAssignation from "../components/RetraitAssignation.jsx";
 import CopierStructure from "../components/CopierStructure.jsx";
+import FraisEleves from "../components/FraisEleves.jsx";
 import { chargerEffectifs, libelleEffectif } from "../effectifsStructure.js";
 import { planFacturationClasse, facturerElevesManquants } from "../accountingHelpers.js";
 import { useVerrou } from "../verrouEnvoi.js";
@@ -104,6 +105,7 @@ const changerModeEleves = (m) => { setModeEleves(m); try { localStorage.setItem(
   const [saving, setSaving] = useState(false);
 
   const [showFees, setShowFees] = useState(null);
+  const [fraisVoir, setFraisVoir] = useState(null);   // frais dont on regarde les eleves et leurs transactions
   const [feeName, setFeeName] = useState("");
   const [feeAmount, setFeeAmount] = useState("");
   const [feeCur, setFeeCur] = useState("HTG");
@@ -290,7 +292,7 @@ if (!e && premiereSalle && nouvelleSalle) {
       setPlanFrais(await planFacturationClasse(supabase, { classUuid: cls.id, academicYearId: year.id }));
     } catch (e) { setPlanFrais({ erreur: (e && e.message) || "lecture impossible" }); }
   };
-  const openFees = async (c, e) => { e.stopPropagation(); setShowFees(c); setResFact(null); setConfirmerFact(false); setPlanFrais(null); await loadFees(c); chargerPlanFrais(c); };
+  const openFees = async (c, e) => { e.stopPropagation(); setFraisVoir(null); setShowFees(c); setResFact(null); setConfirmerFact(false); setPlanFrais(null); await loadFees(c); chargerPlanFrais(c); };
   const addFee = garderFrais(async () => {
     if (!dFrais.creer || !feeName) return;
     const supabase = getAuthedClient(token);
@@ -525,7 +527,7 @@ if (!e && premiereSalle && nouvelleSalle) {
       )}
 
       {showFees && (
-        <div className="modal-overlay" onClick={() => setShowFees(null)}>
+        <div className="modal-overlay" onClick={() => { if (!fraisVoir) setShowFees(null); }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header"><h3>Frais - {showFees.nom}</h3><button className="modal-close" onClick={() => setShowFees(null)}>x</button></div>
             {dFrais.creer && (
@@ -544,11 +546,11 @@ if (!e && premiereSalle && nouvelleSalle) {
               <tbody>
                 {fees.length === 0 && <tr><td colSpan="4" className="table-empty">Aucun frais defini.</td></tr>}
                 {fees.map((f) => (
-                  <tr key={f.id}>
-                    <td><strong>{f.nom}</strong></td>
+                  <tr key={f.id} onClick={() => setFraisVoir(f)} style={{ cursor: "pointer" }} title="Voir les élèves et leurs transactions pour ce frais">
+                    <td><strong>{f.nom}</strong><span className="wf-petit" style={{ color: "var(--accent)" }}>Voir les élèves ›</span></td>
                     <td>{fmt(f.montant)} {f.monnaie}</td>
-                    <td><input type="date" defaultValue={f.date_echeance || ""} disabled={!dFrais.modifier} onBlur={(e) => updateFeeDate(f.id, e.target.value)} style={{ padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", fontSize: "12px" }} /></td>
-                    <td>
+                    <td onClick={(e) => e.stopPropagation()}><input type="date" defaultValue={f.date_echeance || ""} disabled={!dFrais.modifier} onBlur={(e) => updateFeeDate(f.id, e.target.value)} style={{ padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", fontSize: "12px" }} /></td>
+                    <td onClick={(e) => e.stopPropagation()}>
                       <div className="table-actions">
                         {f.statut === "suspendu" ? <span className="badge badge-gray">Suspendu</span> : null}
                         {dFrais.annuler && <button className="btn-sm btn-red" onClick={(e) => { e.stopPropagation(); requestDelFee(f); }}>Suppr.</button>}
@@ -607,6 +609,10 @@ if (!e && premiereSalle && nouvelleSalle) {
             )}
           </div>
         </div>
+      )}
+
+      {fraisVoir && showFees && fraisVoir.class_uuid === showFees.id && (
+        <FraisEleves frais={fraisVoir} classe={showFees} annee={year} fermer={() => setFraisVoir(null)} />
       )}
 
       {copieOuverte && <CopierStructure onClose={() => setCopieOuverte(false)} onFait={() => loadSections(year)} />}
