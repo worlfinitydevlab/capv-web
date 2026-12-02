@@ -195,36 +195,78 @@ async function plusGrandNumeroCompteClient(supabase, compteParentId) {
   return maxSeq;
 }
 
-// options.lancerErreur : au lieu de renvoyer null en silence, leve une erreur qui dit pourquoi (utilise par la facturation).
-// Sans l'option, le comportement des autres appelants (Caisse : encaissement) ne change pas : null si le compte ne peut pas etre cree.
-export async function getOrCreateCompteClientUuid(supabase, studentId, nomUtilisateur, options) {
-  const lancer = !!(options && options.lancerErreur);
-  const echec = (msg) => { if (lancer) throw new Error("Compte client de l'eleve impossible a creer : " + msg); return null; };
+// Retire un compte client que l'on vient de creer pour rien (un autre poste avait deja relie l'eleve a SON compte). Le compte est tout neuf : aucune ecriture.
+// Jamais d'erreur : on essaie de le supprimer ; si la base refuse, on le masque (inactif + supprime) pour qu'il ne reste pas visible dans le Plan comptable.
+async function retirerCompteVide(supabase, compteId) {
+  try {
+    const { data: lignes } = await supabase.from("lignes_ecriture").select("id").eq("compte_uuid", compteId).limit(1);
+    if (lignes && lignes.length > 0) return false;   // par prudence : un compte qui porte une ecriture n'est jamais retire
+  } catch (e) { return false; }
+  try {
+    const { data, error } = await supabase.from("comptes_comptables").delete().eq("id", compteId).select("id");
+    if (!error && data && data.length > 0) return true;
+  } catch (e) { /* on essaie autrement */ }
+  try { await supabase.from("comptes_comptables").update({ statut: "inactif", deleted_at: new Date().toISOString() }).eq("id", compteId); } catch (e) { /* sans suite */ }
+  return false;
+}
+
+// Cherche le compte client de l'eleve, ou le cree. Renvoie { id } ou { erreur } ; { id, lienErreur } si le compte existe mais n'a pas pu etre relie a l'eleve.
+// Le lien est CONDITIONNEL (seulement si l'eleve n'a toujours aucun compte) : si deux postes (ou deux clics) creent un compte en meme temps, un seul reste lie
+// et l'autre est retire. Avant : le 2e ecrasait le lien et le 1er restait orphelin (compte vide sous 1100, jamais utilise).
+async function chercherOuCreerCompteClient(supabase, studentId, nomUtilisateur) {
   const { data: student } = await supabase.from("students").select("*").eq("id", studentId).maybeSingle();
-  if (!student) return echec("eleve introuvable");
-  if (student.compte_comptable_uuid) return student.compte_comptable_uuid;
+  if (!student) return { erreur: "eleve introuvable" };
+  if (student.compte_comptable_uuid) return { id: student.compte_comptable_uuid };
 
   const compteParentId = await getCompteComptableByNumero(supabase, "1100");
-  if (!compteParentId) return echec("le compte 1100 (comptes clients) est introuvable");
+  if (!compteParentId) return { erreur: "le compte 1100 (comptes clients) est introuvable" };
   let derniere = null;
   for (let essai = 0; essai < 6; essai++) {
     let maxSeq;
-    try { maxSeq = await plusGrandNumeroCompteClient(supabase, compteParentId); } catch (e) { return echec((e && e.message) || "lecture des comptes impossible"); }
+    try { maxSeq = await plusGrandNumeroCompteClient(supabase, compteParentId); } catch (e) { return { erreur: (e && e.message) || "lecture des comptes impossible" }; }
     const numero = "1100." + (maxSeq + 1);
     const { data: compte, error: eCompte } = await supabase.from("comptes_comptables").insert({ numero, nom: student.prenom + " " + student.nom, type: "actif", compte_parent_uuid: compteParentId, modified_by: nomUtilisateur }).select().single();
     if (!eCompte) {
-      const { error: eLien } = await supabase.from("students").update({ compte_comptable_uuid: compte.id }).eq("id", studentId);
-      if (eLien && lancer) return echec("le compte " + numero + " a ete cree mais n'a pas pu etre relie a l'eleve (" + eLien.message + ")");
-      return compte.id;
+      const { data: lies, error: eLien } = await supabase.from("students").update({ compte_comptable_uuid: compte.id }).eq("id", studentId).is("compte_comptable_uuid", null).select("id");
+      if (eLien) return { id: compte.id, lienErreur: "le compte " + numero + " a ete cree mais n'a pas pu etre relie a l'eleve (" + eLien.message + ")" };
+      if (lies && lies.length > 0) return { id: compte.id };
+      // Aucune ligne modifiee : l'eleve a ete relie entre-temps (autre poste, autre clic). On garde SON compte et on retire le notre.
+      const { data: relu } = await supabase.from("students").select("compte_comptable_uuid").eq("id", studentId).maybeSingle();
+      if (relu && relu.compte_comptable_uuid === compte.id) return { id: compte.id };
+      if (relu && relu.compte_comptable_uuid) { await retirerCompteVide(supabase, compte.id); return { id: relu.compte_comptable_uuid }; }
+      return { id: compte.id, lienErreur: "le compte " + numero + " a ete cree mais l'eleve n'a pas pu lui etre relie (aucune ligne modifiee)" };
     }
     derniere = eCompte;
     const msg = String(eCompte.message || "");
     if (!(eCompte.code === "23505" || msg.indexOf("duplicate key") >= 0)) break;   // autre erreur : reessayer ne sert a rien
     // Numero pris entre-temps (autre poste) : le compte de cet eleve vient peut-etre d'etre cree ; sinon on recalcule le numero et on recommence
     const { data: relu } = await supabase.from("students").select("compte_comptable_uuid").eq("id", studentId).maybeSingle();
-    if (relu && relu.compte_comptable_uuid) return relu.compte_comptable_uuid;
+    if (relu && relu.compte_comptable_uuid) return { id: relu.compte_comptable_uuid };
   }
-  return echec((derniere && derniere.message) || "creation refusee");
+  return { erreur: (derniere && derniere.message) || "creation refusee" };
+}
+
+// Creations en cours dans cet onglet, par eleve : deux appels en meme temps pour le meme eleve (double clic, lot + placement) partagent UNE seule creation.
+const creationsEnCours = new Map();
+
+// options.lancerErreur : au lieu de renvoyer null en silence, leve une erreur qui dit pourquoi (utilise par la facturation).
+// Sans l'option, le comportement des autres appelants (Caisse : encaissement) ne change pas : null si le compte ne peut pas etre cree.
+export async function getOrCreateCompteClientUuid(supabase, studentId, nomUtilisateur, options) {
+  const lancer = !!(options && options.lancerErreur);
+  let p = creationsEnCours.get(studentId);
+  if (!p) {
+    p = chercherOuCreerCompteClient(supabase, studentId, nomUtilisateur);
+    creationsEnCours.set(studentId, p);
+    const fini = () => { if (creationsEnCours.get(studentId) === p) creationsEnCours.delete(studentId); };
+    p.then(fini, fini);
+  }
+  const res = await p;
+  if (res.id) {
+    if (res.lienErreur && lancer) throw new Error("Compte client de l'eleve impossible a creer : " + res.lienErreur);
+    return res.id;
+  }
+  if (lancer) throw new Error("Compte client de l'eleve impossible a creer : " + res.erreur);
+  return null;
 }
 
 // seulementFraisIds (facultatif) : ne facturer QUE ces frais, et seulement ceux qui n'ont pas deja de facture pour cet eleve cette annee (relu juste avant d'ecrire)
