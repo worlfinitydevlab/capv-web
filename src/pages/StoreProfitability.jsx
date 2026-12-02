@@ -1,29 +1,29 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireToutes, lireParLots, messageLecture } from "../lectureArgent.js";
+import BandeauLecture from "../BandeauLecture.jsx";
 import { useYear } from "../YearContext.jsx";
 
 export default function StoreProfitability() {
   const { token } = useAuth();
   const { currentYear } = useYear();
+  const [erreurLecture, setErreurLecture] = useState("");
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const load = async () => {
+  const loadBrut = async () => {
     if (!currentYear) return;
     setLoading(true);
     const supabase = getAuthedClient(token);
 
-    const { data: sales } = await supabase.from("sales").select("id").eq("academic_year_uuid", currentYear.id).neq("statut", "annule");
+    const sales = await lireToutes(supabase, "sales", "id", (q) => q.eq("academic_year_uuid", currentYear.id).neq("statut", "annule"));
     const saleIds = (sales || []).map((s) => s.id);
 
-    let lines = [];
-    if (saleIds.length > 0) {
-      const { data: li } = await supabase.from("sale_items").select("*").in("sale_uuid", saleIds);
-      lines = li || [];
-    }
+    // les lignes sont lues par lots d'identifiants (une seule liste de centaines de ventes rend l'adresse trop longue et la lecture echoue)
+    const lines = await lireParLots(supabase, "sale_items", "*", "sale_uuid", saleIds);
 
-    const { data: items } = await supabase.from("items").select("*");
+    const items = await lireToutes(supabase, "items", "*");
 
     const parArticleMap = {};
     for (const l of lines) {
@@ -56,6 +56,17 @@ export default function StoreProfitability() {
     setData({ chiffre_affaires: chiffreAffaires, cout_marchandises: coutMarchandises, marge_brute: margeBrute, marge_pct: margePct, par_article: parArticle, valeur_stock: valeurStock });
     setLoading(false);
   };
+  const load = async (...a) => {
+    try {
+      const r = await loadBrut(...a);
+      setErreurLecture("");
+      return r;
+    } catch (e) {
+      setErreurLecture(messageLecture(e));
+      setData(null); setLoading(false);
+      return undefined;
+    }
+  };
   useEffect(() => { load(); }, [token, currentYear]);
 
   const fmt = (n) => Number(n || 0).toLocaleString();
@@ -70,7 +81,7 @@ export default function StoreProfitability() {
       </div>
 
       {loading || !data ? (
-        <p className="page-subtitle">Chargement...</p>
+        erreurLecture ? <BandeauLecture erreur={erreurLecture} onRetry={load} /> : <p className="page-subtitle">Chargement...</p>
       ) : (
         <>
           <div className="kpi-grid" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>

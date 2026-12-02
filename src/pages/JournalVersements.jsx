@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireParLots, messageLecture } from "../lectureArgent.js";
 import { useYear } from "../YearContext.jsx";
 import StudentProfile from "../components/StudentProfile.jsx";
 
@@ -103,14 +104,9 @@ export default function JournalVersements() {
           return;
         }
 
-        const { data: students, error: e3 } = await supabase.from("students").select("id, matricule, nom, prenom").in("id", studentUuids);
-        if (e3) throw e3;
-
-        const { data: reds, error: e4 } = await supabase.from("reductions").select("*").in("student_uuid", studentUuids).eq("statut", "active");
-        if (e4) throw e4;
-
-        const { data: pays, error: e5 } = await supabase.from("payments").select("student_uuid, fee_uuid, montant").in("student_uuid", studentUuids).eq("academic_year_uuid", year.id).eq("statut", "valide");
-        if (e5) throw e5;
+        const students = await lireParLots(supabase, "students", "id, matricule, nom, prenom", "id", studentUuids);
+        const reds = await lireParLots(supabase, "reductions", "*", "student_uuid", studentUuids, (q) => q.eq("statut", "active"));
+        const pays = await lireParLots(supabase, "payments", "student_uuid, fee_uuid, montant", "student_uuid", studentUuids, (q) => q.eq("academic_year_uuid", year.id).eq("statut", "valide"));
 
         const eleves = students.map((st) => {
           const stReds = reds.filter((r) => r.student_uuid === st.id && (r.academic_year_uuid === null || r.academic_year_uuid === year.id));
@@ -138,7 +134,8 @@ export default function JournalVersements() {
 
         setData({ classe_nom: classeInfo ? classeInfo.nom : "", frais: fees, eleves });
       } catch (e) {
-        setError(e.message || "Erreur de chargement");
+        setData(null);
+        setError(messageLecture(e));
       }
       setLoading(false);
     };

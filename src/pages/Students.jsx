@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
+import { lireToutes } from "../lectureArgent.js";
 import StudentProfile from "../components/StudentProfile.jsx";
 import { verifierEleve, demanderDoublon } from "../doublons.js";
 import { useAccesPour } from "../accesSpecial/accesSpecialStore.js";
@@ -117,14 +118,14 @@ export default function Students() {
     setError("");
     try {
       const supabase = getAuthedClient(token);
-      let query = supabase.from("students").select("*").is("deleted_at", null).order("nom");
+      let filtreOu = null;
       if (q) {
         const t = q.replace(/[,()]/g, " ").trim();
         const anciens = await elevesParAncienIdentifiant(supabase, t);   // un ancien matricule retrouve toujours l'eleve
-        query = query.or("nom.ilike.%" + t + "%,prenom.ilike.%" + t + "%,matricule.ilike.%" + t + "%" + (anciens.length ? ",id.in.(" + anciens.join(",") + ")" : ""));
+        filtreOu = "nom.ilike.%" + t + "%,prenom.ilike.%" + t + "%,matricule.ilike.%" + t + "%" + (anciens.length ? ",id.in.(" + anciens.join(",") + ")" : "");
       }
-      const { data, error: e } = await query;
-      if (e) throw e;
+      // le serveur ne renvoie jamais plus de 1000 lignes d'un coup : on lit la liste par pages jusqu'au bout
+      const data = await lireToutes(supabase, "students", "*", (r) => { r = r.is("deleted_at", null).order("nom"); return filtreOu ? r.or(filtreOu) : r; });
       setStudents(data);
     } catch (e) {
       setError(e.message || "Erreur de chargement");

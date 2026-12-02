@@ -1,10 +1,13 @@
 ﻿import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
+import { lireToutes, messageLecture } from "../lectureArgent.js";
+import BandeauLecture from "../BandeauLecture.jsx";
 import { genererEcritureTransfert } from "../accountingHelpers.js";
 
 export default function SousCaisses() {
   const { token, user } = useAuth();
+  const [erreurLecture, setErreurLecture] = useState("");
   const [sousCaisses, setSousCaisses] = useState([]);
   const [error, setError] = useState("");
 
@@ -46,18 +49,20 @@ export default function SousCaisses() {
   };
 
   const computeSessionSolde = async (supabase, session) => {
-    const { data: p1 } = await supabase.from("payments").select("montant").eq("session_sous_caisse_uuid", session.id).eq("statut", "valide");
-    const { data: p2 } = await supabase.from("sales").select("montant_total").eq("session_sous_caisse_uuid", session.id).neq("statut", "annule");
-    const { data: p3 } = await supabase.from("misc_fee_payments").select("montant").eq("session_sous_caisse_uuid", session.id).eq("statut", "valide");
-    const { data: p4 } = await supabase.from("program_payments").select("montant").eq("session_sous_caisse_uuid", session.id).eq("statut", "valide");
+    const [p1, p2, p3, p4] = await Promise.all([
+      lireToutes(supabase, "payments", "montant", (q) => q.eq("session_sous_caisse_uuid", session.id).eq("statut", "valide")),
+      lireToutes(supabase, "sales", "montant_total", (q) => q.eq("session_sous_caisse_uuid", session.id).neq("statut", "annule")),
+      lireToutes(supabase, "misc_fee_payments", "montant", (q) => q.eq("session_sous_caisse_uuid", session.id).eq("statut", "valide")),
+      lireToutes(supabase, "program_payments", "montant", (q) => q.eq("session_sous_caisse_uuid", session.id).eq("statut", "valide"))
+    ]);
     const enc = (p1 || []).reduce((s, r) => s + Number(r.montant), 0) + (p2 || []).reduce((s, r) => s + Number(r.montant_total), 0) + (p3 || []).reduce((s, r) => s + Number(r.montant), 0) + (p4 || []).reduce((s, r) => s + Number(r.montant), 0);
     return Number(session.fond_initial || 0) + enc;
   };
 
-  const load = async () => {
+  const loadBrut = async () => {
     if (!token) return;
     const supabase = getAuthedClient(token);
-    const { data: scs } = await supabase.from("sous_caisses").select("*").is("deleted_at", null).order("nom");
+    const scs = await lireToutes(supabase, "sous_caisses", "*", (q) => q.is("deleted_at", null).order("nom"));
     const result = [];
     for (const sc of (scs || [])) {
       const { data: session } = await supabase.from("sessions_sous_caisse").select("*").eq("sous_caisse_uuid", sc.id).eq("statut", "ouverte").order("created_at", { ascending: false }).limit(1).maybeSingle();
@@ -70,6 +75,17 @@ export default function SousCaisses() {
       }
     }
     setSousCaisses(result);
+  };
+  const load = async (...a) => {
+    try {
+      const r = await loadBrut(...a);
+      setErreurLecture("");
+      return r;
+    } catch (e) {
+      setErreurLecture(messageLecture(e));
+      setSousCaisses([]);
+      return undefined;
+    }
   };
   useEffect(() => { load(); }, [token]);
 
@@ -211,6 +227,7 @@ export default function SousCaisses() {
         <button className="btn-primary" onClick={openNewModal}>+ Nouvelle sous-caisse</button>
       </div>
 
+      <BandeauLecture erreur={erreurLecture} onRetry={load} />
       {error && !modalOpen && !ouvrirModal && !fermerModal && <div className="login-error" style={{ marginBottom: "16px" }}>{error}</div>}
 
       <div className="kpi-grid">

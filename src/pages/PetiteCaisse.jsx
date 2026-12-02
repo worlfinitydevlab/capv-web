@@ -254,9 +254,15 @@ export default function PetiteCaisse() {
   const openCatHistory = async (c) => {
     setCatHistTarget(c); setCatHistData(null);
     const supabase = getAuthedClient(token);
-    const { data } = await supabase.from("expenses").select("*").eq("categorie", c.nom).order("created_at", { ascending: false });
-    const total = (data || []).reduce((a, x) => a + x.montant, 0);
-    setCatHistData({ liste: data || [], total, nb: (data || []).length });
+    try {
+      const data = await lireToutes(supabase, "expenses", "*", (q) => q.eq("categorie", c.nom).order("created_at", { ascending: false }));
+      const total = (data || []).reduce((a, x) => a + x.montant, 0);
+      setCatHistData({ liste: data || [], total, nb: (data || []).length });
+    } catch (e) {
+      setCatHistTarget(null);
+      setCatModalOpen(false);
+      setError(messageLecture(e));
+    }
   };
 
   const submitTransfer = () => garder(submitTransferBrut)();

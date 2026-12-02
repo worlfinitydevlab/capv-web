@@ -1,6 +1,7 @@
 ﻿import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireToutes } from "../lectureArgent.js";
 import { useYear } from "../YearContext.jsx";
 import StudentProfile from "../components/StudentProfile.jsx";
 import { usePermissions } from "../PermissionsContext.jsx";
@@ -38,13 +39,9 @@ export default function Reductions() {
     setError("");
     try {
       const supabase = getAuthedClient(token);
-      let redsQuery = supabase.from("reductions").select("*").order("created_at", { ascending: false });
-      if (year) redsQuery = redsQuery.or("academic_year_uuid.is.null,academic_year_uuid.eq." + year.id);
-      const { data: reds, error: e1 } = await redsQuery;
-      if (e1) throw e1;
+      const reds = await lireToutes(supabase, "reductions", "*", (q) => { q = q.order("created_at", { ascending: false }); return year ? q.or("academic_year_uuid.is.null,academic_year_uuid.eq." + year.id) : q; });
 
-      const { data: students, error: e2 } = await supabase.from("students").select("id, nom, prenom, matricule");
-      if (e2) throw e2;
+      const students = await lireToutes(supabase, "students", "id, nom, prenom, matricule");
       const sMap = Object.fromEntries(students.map((s) => [s.id, s]));
       setStudentMap(sMap);
       setAllStudents(students);

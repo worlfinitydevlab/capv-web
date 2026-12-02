@@ -3,6 +3,7 @@ import { useAuth } from "../AuthContext.jsx";
 import { useYear } from "../YearContext.jsx";
 import { useSettings } from "../SettingsContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireParLots } from "../lectureArgent.js";
 import { useDroit } from "../PermissionsContext.jsx";
 import { printUnifiedReceipt, downloadUnifiedReceiptPDF, caissierDuRecu } from "../receiptTemplate.js";
 import { useCodesCaissiers } from "../codesCaissiers.js";
@@ -78,8 +79,11 @@ export default function MiscFees({ activeSession }) {
     }
     const studentIds = [...new Set(list.filter((p) => p.student_uuid).map((p) => p.student_uuid))];
     const customerIds = [...new Set(list.filter((p) => p.customer_uuid).map((p) => p.customer_uuid))];
-    const { data: students } = studentIds.length ? await supabase.from("students").select("id, nom, prenom, matricule").in("id", studentIds) : { data: [] };
-    const { data: customers } = customerIds.length ? await supabase.from("customers").select("id, nom").in("id", customerIds) : { data: [] };
+    let students = [], customers = [];
+    try {
+      students = await lireParLots(supabase, "students", "id, nom, prenom, matricule", "id", studentIds);
+      customers = await lireParLots(supabase, "customers", "id, nom", "id", customerIds);
+    } catch (e) { /* les noms restent vides : le tableau des paiements s'affiche quand meme */ }
     list = list.map((p) => {
       const st = (students || []).find((s) => s.id === p.student_uuid);
       const cu = (customers || []).find((c) => c.id === p.customer_uuid);

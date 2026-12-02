@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireToutes } from "../lectureArgent.js";
 
 export default function Sales() {
   const { token } = useAuth();
@@ -17,21 +18,9 @@ export default function Sales() {
       try {
         const supabase = getAuthedClient(token);
 
-        const { data: salesData, error: e1 } = await supabase
-          .from("sales")
-          .select("id, receipt_number, student_uuid, customer_uuid, montant_total, monnaie, statut, date_emission, date_livraison, nom_caissier, livre_par")
-          .order("date_emission", { ascending: false });
-        if (e1) throw e1;
-
-        const { data: studentsData, error: e2 } = await supabase
-          .from("students")
-          .select("id, nom, prenom");
-        if (e2) throw e2;
-
-        const { data: customersData, error: e3 } = await supabase
-          .from("customers")
-          .select("id, nom");
-        if (e3) throw e3;
+        const salesData = await lireToutes(supabase, "sales", "id, receipt_number, student_uuid, customer_uuid, montant_total, monnaie, statut, date_emission, date_livraison, nom_caissier, livre_par", (q) => q.order("date_emission", { ascending: false }));
+        const studentsData = await lireToutes(supabase, "students", "id, nom, prenom");
+        const customersData = await lireToutes(supabase, "customers", "id, nom");
 
         const studentMap = Object.fromEntries(studentsData.map((s) => [s.id, s.prenom + " " + s.nom]));
         const customerMap = Object.fromEntries(customersData.map((c) => [c.id, c.nom]));

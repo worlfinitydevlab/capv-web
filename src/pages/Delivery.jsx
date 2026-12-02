@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireToutes, lireParLots, messageLecture } from "../lectureArgent.js";
 import { useDevice } from "../DeviceContext.jsx";
 import EmployeeVerifyModal from "../components/EmployeeVerifyModal.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
@@ -28,10 +29,10 @@ export default function Delivery() {
   const enrichSales = async (supabase, sales) => {
     const studentIds = [...new Set(sales.filter((s) => s.student_uuid).map((s) => s.student_uuid))];
     const customerIds = [...new Set(sales.filter((s) => s.customer_uuid).map((s) => s.customer_uuid))];
-    const { data: studs } = studentIds.length ? await supabase.from("students").select("id, matricule, nom, prenom, photo").in("id", studentIds) : { data: [] };
-    const { data: custs } = customerIds.length ? await supabase.from("customers").select("id, nom, telephone").in("id", customerIds) : { data: [] };
+    const studs = await lireParLots(supabase, "students", "id, matricule, nom, prenom, photo", "id", studentIds);
+    const custs = await lireParLots(supabase, "customers", "id, nom, telephone", "id", customerIds);
     const saleIds = sales.map((s) => s.id);
-    const { data: allLines } = saleIds.length ? await supabase.from("sale_items").select("*").in("sale_uuid", saleIds) : { data: [] };
+    const allLines = await lireParLots(supabase, "sale_items", "*", "sale_uuid", saleIds);
     return sales.map((s) => {
       const st = (studs || []).find((x) => x.id === s.student_uuid);
       const cu = (custs || []).find((x) => x.id === s.customer_uuid);
@@ -46,9 +47,11 @@ export default function Delivery() {
   const loadPending = async () => {
     if (!token) return;
     const supabase = getAuthedClient(token);
-    const { data } = await supabase.from("sales").select("*").in("statut", ["reserve", "partiel"]).order("created_at", { ascending: false });
-    const enriched = await enrichSales(supabase, data || []);
-    setPending(enriched);
+    try {
+      const data = await lireToutes(supabase, "sales", "*", (q) => q.in("statut", ["reserve", "partiel"]).order("created_at", { ascending: false }));
+      const enriched = await enrichSales(supabase, data || []);
+      setPending(enriched);
+    } catch (e) { setError(messageLecture(e)); }
   };
   useEffect(() => { loadPending(); }, [token]);
 
@@ -135,9 +138,12 @@ export default function Delivery() {
     else { dDebut = today.getFullYear() + "-" + String(today.getMonth() + 1).padStart(2, "0") + "-01"; dFin = today.getFullYear() + "-" + String(today.getMonth() + 1).padStart(2, "0") + "-" + String(new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate()).padStart(2, "0"); }
 
     const supabase = getAuthedClient(token);
-    const { data } = await supabase.from("sales").select("*").eq("statut", "livre");
-    const filtered = (data || []).filter((s) => s.date_livraison && s.date_livraison.slice(0, 10) >= dDebut && s.date_livraison.slice(0, 10) <= dFin);
-    const enriched = await enrichSales(supabase, filtered);
+    let enriched;
+    try {
+      const data = await lireToutes(supabase, "sales", "*", (q) => q.eq("statut", "livre"));
+      const filtered = (data || []).filter((s) => s.date_livraison && s.date_livraison.slice(0, 10) >= dDebut && s.date_livraison.slice(0, 10) <= dFin);
+      enriched = await enrichSales(supabase, filtered);
+    } catch (e) { setError(messageLecture(e)); return; }
 
     const parArticle = {};
     const parClient = {};

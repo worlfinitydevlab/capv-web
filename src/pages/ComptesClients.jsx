@@ -1,6 +1,8 @@
 ﻿import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
+import { lireToutes, lireParLots, messageLecture } from "../lectureArgent.js";
+import BandeauLecture from "../BandeauLecture.jsx";
 import { useYear } from "../YearContext.jsx";
 import { genererEcritureAutomatique, getCompteComptableByNumero } from "../accountingHelpers.js";
 
@@ -14,6 +16,7 @@ const STATUT_BADGE = {
 export default function ComptesClients() {
   const { token, user } = useAuth();
   const { currentYear: year } = useYear();
+  const [erreurLecture, setErreurLecture] = useState("");
   const [eleves, setEleves] = useState([]);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(null);
@@ -63,13 +66,11 @@ export default function ComptesClients() {
     }
   };
 
-  const loadEleves = async () => {
+  const loadElevesBrut = async () => {
     if (!year) return;
     setLoading(true);
     const supabase = getAuthedClient(token);
-    let asgQuery = supabase.from("assignments").select("student_uuid, class_uuid").eq("academic_year_uuid", year.id);
-    if (selClass) asgQuery = asgQuery.eq("class_uuid", selClass);
-    const { data: asgs } = await asgQuery;
+    const asgs = await lireToutes(supabase, "assignments", "student_uuid, class_uuid", (q) => { q = q.eq("academic_year_uuid", year.id); return selClass ? q.eq("class_uuid", selClass) : q; });
     let studentIds = (asgs || []).map((a) => a.student_uuid);
     const asgByStudent = Object.fromEntries((asgs || []).map((a) => [a.student_uuid, a.class_uuid]));
 
@@ -80,14 +81,14 @@ export default function ComptesClients() {
     }
 
     if (studentIds.length === 0) { setEleves([]); setLoading(false); return; }
-    const { data: students } = await supabase.from("students").select("*").in("id", studentIds);
+    const students = await lireParLots(supabase, "students", "*", "id", studentIds);
     const { data: allClasses } = await supabase.from("classes").select("id, nom");
     const classMap = Object.fromEntries((allClasses || []).map((c) => [c.id, c.nom]));
 
-    const { data: factures } = await supabase.from("client_factures").select("*").in("student_uuid", studentIds).eq("academic_year_uuid", year.id).neq("statut", "annulee");
+    const factures = await lireParLots(supabase, "client_factures", "*", "student_uuid", studentIds, (q) => q.eq("academic_year_uuid", year.id).neq("statut", "annulee"));
     const facturesList = factures || [];
     const factureIds = facturesList.map((f) => f.id);
-    const { data: pays } = factureIds.length ? await supabase.from("payments").select("facture_uuid, montant").in("facture_uuid", factureIds).eq("statut", "valide") : { data: [] };
+    const pays = await lireParLots(supabase, "payments", "facture_uuid, montant", "facture_uuid", factureIds, (q) => q.eq("statut", "valide"));
 
     const list = (students || []).map((s) => {
       const mine = facturesList.filter((f) => f.student_uuid === s.id);
@@ -97,6 +98,17 @@ export default function ComptesClients() {
     });
     setEleves(list);
     setLoading(false);
+  };
+  const loadEleves = async (...a) => {
+    try {
+      const r = await loadElevesBrut(...a);
+      setErreurLecture("");
+      return r;
+    } catch (e) {
+      setErreurLecture(messageLecture(e));
+      setEleves([]); setLoading(false);
+      return undefined;
+    }
   };
 
   const loadFactures = async (studentId) => {
@@ -200,6 +212,7 @@ export default function ComptesClients() {
       <div style={{ display: "flex", gap: "20px" }}>
         <div className="form-card" style={{ flex: 1 }}>
           <h3 className="form-card-title">Eleves</h3>
+          <BandeauLecture erreur={erreurLecture} onRetry={loadEleves} />
           {loading && <p style={{ color: "var(--text-dim)" }}>Chargement...</p>}
           {!loading && filtered.map((e) => (
             <div key={e.id} onClick={() => openEleve(e)}
