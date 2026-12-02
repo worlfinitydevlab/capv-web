@@ -3,9 +3,15 @@ import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
 import { useDroit } from "../PermissionsContext.jsx";
 import { lireToutes, trierComptes, sansAccentMin } from "../comptesOutils.js";
+import { useYear } from "../YearContext.jsx";
+import { construireDossiers, lireDonneesRegroupement, structurerGroupes } from "../comptesVue.js";
+import { GroupeBalance } from "../components/GroupeClients.jsx";
 
 export default function Ecritures() {
   const { token, user } = useAuth();
+  const { currentYear: year } = useYear();
+  const [groupesOuverts, setGroupesOuverts] = useState(() => new Set());
+  const basculerGroupe = (cle) => setGroupesOuverts((prev) => { const n = new Set(prev); if (n.has(cle)) n.delete(cle); else n.add(cle); return n; });
   const dEcr = useDroit("ecritures");
   const [tab, setTab] = useState("ecritures");
   const [ecritures, setEcritures] = useState([]);
@@ -125,10 +131,14 @@ export default function Ecritures() {
   const loadBalance = async () => {
     const supabase = getAuthedClient(token);
     let comptesLeaf = [], allLignes = [];
+    // les classes des eleves servent seulement a regrouper l'affichage : une panne ici ne bloque jamais la balance
+    const lecteurRegroupement = lireDonneesRegroupement(supabase, year ? year.id : null).catch((e) => ({ erreur: (e && e.message) || "erreur" }));
     try {
       comptesLeaf = trierComptes(await lireToutes(supabase, "comptes_comptables", "*", (q) => q.not("compte_parent_uuid", "is", null)));
       allLignes = await lireToutes(supabase, "lignes_ecriture", "compte_uuid, debit, credit");
     } catch (e) { setError("Calcul de la balance impossible : " + ((e && e.message) || "erreur")); return; }
+    const donneesReg = await lecteurRegroupement;
+    const reg = donneesReg.erreur ? null : construireDossiers({ comptes: comptesLeaf, ...donneesReg });
     const totaux = {};
     allLignes.forEach((l) => { const t = totaux[l.compte_uuid] || (totaux[l.compte_uuid] = { d: 0, c: 0 }); t.d += Number(l.debit || 0); t.c += Number(l.credit || 0); });
     let totalDebiteur = 0, totalCrediteur = 0;
@@ -143,7 +153,7 @@ export default function Ecritures() {
       totalDebiteur += colDebit; totalCrediteur += colCredit;
       return { ...c, total_debit: d, total_credit: cr, solde_debit: colDebit, solde_credit: colCredit };
     });
-    setBalanceData({ comptes: rows, total_debit: totalDebiteur, total_credit: totalCrediteur, equilibre: Math.abs(totalDebiteur - totalCrediteur) < 0.01 });
+    setBalanceData({ comptes: rows, reg, avertGroupe: donneesReg.erreur || "", total_debit: totalDebiteur, total_credit: totalCrediteur, equilibre: Math.abs(totalDebiteur - totalCrediteur) < 0.01 });
   };
 
   return (
@@ -231,16 +241,19 @@ export default function Ecritures() {
 
       {tab === "balance" && balanceData && (
         <div>
+          {balanceData.avertGroupe && <div className="login-error" style={{ marginBottom: "12px" }}>Regroupement des élèves par classe indisponible ({balanceData.avertGroupe}) : tous les comptes sont listés. Les totaux ne sont pas touchés.</div>}
           <div className="table-card">
             <table className="data-table">
               <thead><tr><th>Numero</th><th>Compte</th><th>Debit</th><th>Credit</th></tr></thead>
               <tbody>
-                {balanceData.comptes.map((c) => (
-                  <tr key={c.id}>
-                    <td>{c.numero}</td>
-                    <td>{c.nom}</td>
-                    <td>{c.solde_debit > 0 ? fmt(c.solde_debit) : "-"}</td>
-                    <td>{c.solde_credit > 0 ? fmt(c.solde_credit) : "-"}</td>
+                {structurerGroupes(balanceData.comptes, balanceData.reg, ["solde_debit", "solde_credit"]).map((it) => it.type === "groupe" ? (
+                  <GroupeBalance key={it.cle} groupe={it} ouverts={groupesOuverts} basculer={basculerGroupe} fmt={fmt} />
+                ) : (
+                  <tr key={it.row.id}>
+                    <td>{it.row.numero}</td>
+                    <td>{it.row.nom}</td>
+                    <td>{it.row.solde_debit > 0 ? fmt(it.row.solde_debit) : "-"}</td>
+                    <td>{it.row.solde_credit > 0 ? fmt(it.row.solde_credit) : "-"}</td>
                   </tr>
                 ))}
               </tbody>

@@ -2,9 +2,15 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
 import { lireToutes } from "../comptesOutils.js";
+import { useYear } from "../YearContext.jsx";
+import { construireDossiers, lireDonneesRegroupement, structurerGroupes } from "../comptesVue.js";
+import { GroupeBilan } from "../components/GroupeClients.jsx";
 
 export default function EtatsFinanciers() {
   const { token } = useAuth();
+  const { currentYear: year } = useYear();
+  const [groupesOuverts, setGroupesOuverts] = useState(() => new Set());
+  const basculerGroupe = (cle) => setGroupesOuverts((prev) => { const n = new Set(prev); if (n.has(cle)) n.delete(cle); else n.add(cle); return n; });
   const [tab, setTab] = useState("bilan");
   const [bilan, setBilan] = useState(null);
   const [resultat, setResultat] = useState(null);
@@ -23,6 +29,8 @@ export default function EtatsFinanciers() {
   const loadBilan = async () => {
     const supabase = getAuthedClient(token);
     let comptes = [], lignes = [];
+    // les classes des eleves servent seulement a regrouper l'affichage : une panne ici ne bloque jamais le bilan
+    const lecteurRegroupement = lireDonneesRegroupement(supabase, year ? year.id : null).catch((e) => ({ erreur: (e && e.message) || "erreur" }));
     try {
       // Lecture complete par pages : le serveur s'arrete a 1000 lignes, ce qui faussait les totaux des que la comptabilite depassait 1000 lignes
       comptes = await lireToutes(supabase, "comptes_comptables", "*", (q) => q.eq("statut", "actif").not("compte_parent_uuid", "is", null));
@@ -30,6 +38,8 @@ export default function EtatsFinanciers() {
       lignes = await lireToutes(supabase, "lignes_ecriture", "*");
       setErreurLecture("");
     } catch (e) { setErreurLecture("Lecture de la comptabilite impossible : " + ((e && e.message) || "erreur") + ". Les etats ne sont pas affiches pour ne pas montrer de faux totaux."); return; }
+    const donneesReg = await lecteurRegroupement;
+    const reg = donneesReg.erreur ? null : construireDossiers({ comptes, ...donneesReg });
     const lignesByCompte = {};
     (lignes || []).forEach((l) => {
       if (!lignesByCompte[l.compte_uuid]) lignesByCompte[l.compte_uuid] = [];
@@ -50,7 +60,7 @@ export default function EtatsFinanciers() {
     const totalCapitauxPropres = totalCapExist + resultatExercice;
     setBilan({
       date: new Date().toISOString().slice(0, 10),
-      actifs, passifs, capitaux_propres: capitauxPropres,
+      actifs, passifs, capitaux_propres: capitauxPropres, reg, avertGroupe: donneesReg.erreur || "",
       total_actif: totalActif, total_passif: totalPassif,
       resultat_exercice: resultatExercice, total_capitaux_propres: totalCapitauxPropres,
       total_passif_capitaux: totalPassif + totalCapitauxPropres,
@@ -108,9 +118,12 @@ export default function EtatsFinanciers() {
           <div style={{ display: "flex", gap: "20px" }}>
             <div className="form-card" style={{ flex: 1 }}>
               <h3 className="form-card-title">ACTIF</h3>
-              {bilan.actifs.map((c) => (
-                <div key={c.id} className="receipt-line"><span>{c.numero} - {c.nom}</span><strong>{fmt(c.solde)} HTG</strong></div>
+              {structurerGroupes(bilan.actifs, bilan.reg, ["solde"]).map((it) => it.type === "groupe" ? (
+                <GroupeBilan key={it.cle} groupe={it} ouverts={groupesOuverts} basculer={basculerGroupe} fmt={fmt} />
+              ) : (
+                <div key={it.row.id} className="receipt-line"><span>{it.row.numero} - {it.row.nom}</span><strong>{fmt(it.row.solde)} HTG</strong></div>
               ))}
+              {bilan.avertGroupe && <p style={{ color: "var(--err)", fontSize: "12px", margin: "8px 0 0" }}>Regroupement des élèves par classe indisponible ({bilan.avertGroupe}) : tous les comptes sont listés. Les totaux ne sont pas touchés.</p>}
               <div className="receipt-total" style={{ marginTop: "14px" }}><span>Total Actif</span><strong>{fmt(bilan.total_actif)} HTG</strong></div>
             </div>
             <div className="form-card" style={{ flex: 1 }}>

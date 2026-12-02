@@ -3,6 +3,7 @@
 //   - Les dossiers par classe sont une VUE : les comptes eleves (1100.N) ne bougent pas dans la base.
 //   - Les lectures de plus de 1000 lignes se font par pages (limite du serveur), voir lireToutes (comptesOutils.js).
 import { lireToutes, sansAccentMin, soldeSelonType } from "./comptesOutils.js";
+import { trierClasses } from "./ordreClasses.js";
 
 export const fmt = (n) => Number(n || 0).toLocaleString();
 export const nomEleve = (e) => (((e && e.prenom) || "") + " " + ((e && e.nom) || "")).trim();
@@ -172,4 +173,55 @@ export async function chargerFacturesUnEleve(supabase, studentId) {
 export async function chargerMouvements(supabase, compteId, type) {
   const lignes = await lireToutes(supabase, "lignes_ecriture", "id, debit, credit, ecriture_uuid, ecritures_comptables(reference, date_ecriture, description, origine_type)", (q) => q.eq("compte_uuid", compteId));
   return lignesAvecSolde(lignes, type);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bilan et Balance : les comptes clients des eleves en UN groupe deroulant (par classe) au lieu de ~1000 lignes.
+// Lecture seule. Les totaux des etats ne sont JAMAIS calcules depuis ce regroupement : seul l'affichage change.
+
+// Lit ce qu'il faut pour savoir dans quelle classe est chaque eleve (une panne ici ne doit jamais bloquer le Bilan : l'appelant attrape l'erreur)
+export async function lireDonneesRegroupement(supabase, anneeId) {
+  const [eleves, affectations, classesBrutes, sections] = await Promise.all([
+    lireToutes(supabase, "students", "id, matricule, nom, prenom, compte_comptable_uuid, deleted_at", (q) => q.not("compte_comptable_uuid", "is", null)),
+    anneeId ? lireToutes(supabase, "assignments", "student_uuid, class_uuid", (q) => q.eq("academic_year_uuid", anneeId).is("deleted_at", null)) : Promise.resolve([]),
+    anneeId ? lireToutes(supabase, "classes", "id, nom, section_uuid", (q) => q.eq("academic_year_uuid", anneeId).is("deleted_at", null)) : Promise.resolve([]),
+    anneeId ? lireToutes(supabase, "sections", "id, nom", (q) => q.eq("academic_year_uuid", anneeId).is("deleted_at", null)) : Promise.resolve([])
+  ]);
+  const classes = await trierClasses(supabase, classesBrutes);
+  return { eleves, affectations, classes, sections };
+}
+
+// rows : lignes de l'etat (comptes avec leurs montants) ; reg : resultat de construireDossiers ; cles : champs numeriques a additionner
+// Resultat : liste dans l'ordre d'origine : { type: "ligne", row } ou { type: "groupe", cle, numero, nom, nb, totaux, classes: [{ cle, nom, section, nb, totaux, lignes, masquees }] }
+// Les comptes a zero ne sont pas listes dans une classe (ils sont comptes dans « masquees »).
+export function structurerGroupes(rows, reg, cles) {
+  const liste = rows || [];
+  if (!reg || !reg.dossiersDe || reg.dossiersDe.size === 0) return liste.map((row) => ({ type: "ligne", row }));
+  const parId = new Map(liste.map((r) => [r.id, r]));
+  const somme = (rs) => { const t = {}; for (const k of cles) t[k] = rs.reduce((x, r) => x + Number(r[k] || 0), 0); return t; };
+  const estZero = (r) => cles.every((k) => !Number(r[k]));
+  const groupes = new Map();
+  const consommes = new Set();
+  for (const [parentId, dossiers] of reg.dossiersDe) {
+    const classes = []; let tous = [];
+    for (const d of dossiers) {
+      const rs = d.eleves.map((x) => parId.get(x.compte.id)).filter(Boolean);
+      if (!rs.length) continue;
+      const visibles = rs.filter((r) => !estZero(r));
+      classes.push({ cle: parentId + "|" + (d.classId || "sans-classe"), nom: d.nom, section: d.section, nb: rs.length, totaux: somme(rs), lignes: visibles, masquees: rs.length - visibles.length });
+      tous = tous.concat(rs);
+    }
+    if (!tous.length) continue;
+    tous.forEach((r) => consommes.add(r.id));
+    const parent = parId.get(parentId) || null;
+    if (parent) consommes.add(parent.id);
+    groupes.set(parentId, { type: "groupe", cle: "g:" + parentId, numero: parent ? parent.numero : "", nom: parent ? parent.nom : "Comptes clients des élèves", nb: tous.length, totaux: somme(parent ? tous.concat([parent]) : tous), classes });
+  }
+  const items = []; const emis = new Set();
+  for (const r of liste) {
+    if (!consommes.has(r.id)) { items.push({ type: "ligne", row: r }); continue; }
+    const gid = groupes.has(r.id) ? r.id : r.compte_parent_uuid;
+    if (gid && groupes.has(gid) && !emis.has(gid)) { emis.add(gid); items.push(groupes.get(gid)); }
+  }
+  return items;
 }
