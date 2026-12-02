@@ -9,8 +9,7 @@ import { useDevice } from "../DeviceContext.jsx";
 import { useCodesCaissiers } from "../codesCaissiers.js";
 import { useDroit } from "../PermissionsContext.jsx";
 import { printUnifiedReceipt, buildUnifiedReceiptHTML, downloadUnifiedReceiptPDF, waitForImages, caissierDuRecu } from "../receiptTemplate.js";
-import { jsPDF } from "jspdf";
-import html2canvas from "html2canvas";
+import { chargerPdf } from "../pdfOutils.js";
 import MiscFees from "./MiscFees.jsx";
 import StoreSale from "./StoreSale.jsx";
 import CaisseDecaissement from "./CaisseDecaissement.jsx";
@@ -560,6 +559,7 @@ export default function Cashier() {
     document.body.appendChild(container);
     try {
       await waitForImages(container);
+      const { html2canvas, jsPDF } = await chargerPdf();
       const canvas = await html2canvas(container, { scale: 3, useCORS: true, backgroundColor: "#ffffff" });
       const imgData = canvas.toDataURL("image/png");
       const pdf = new jsPDF({ unit: "mm", format: "a4" });

@@ -1,9 +1,9 @@
-import ExcelJS from "exceljs";
 import { saveAs } from "file-saver";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
+
+// exceljs, jspdf et jspdf-autotable (plus de 400 Ko compresses) ne sont telecharges qu'au moment de l'export, plus a l'ouverture de la page Rapports.
 
 export async function exportExcel(filename, sheetName, columns, rows) {
+  const ExcelJS = (await import("exceljs")).default;
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet(sheetName);
   sheet.columns = columns.map((c) => ({ header: c.header, key: c.key, width: c.width || 22 }));
@@ -15,7 +15,9 @@ export async function exportExcel(filename, sheetName, columns, rows) {
   saveAs(new Blob([buffer]), filename + ".xlsx");
 }
 
-export function exportPDF(filename, title, columns, rows) {
+export async function exportPDF(filename, title, columns, rows) {
+  const jsPDF = (await import("jspdf")).default;
+  const autoTable = (await import("jspdf-autotable")).default;
   const doc = new jsPDF();
   doc.setFontSize(14);
   doc.text(title, 14, 15);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
@@ -134,7 +134,10 @@ export default function Students() {
   };
 
   useEffect(() => { load(); }, [token]);
+  const premiereRecherche = useRef(true);
   useEffect(() => {
+    // a l'ouverture la liste vient d'etre lue par l'effet ci-dessus : on ne la relit pas 300 ms plus tard
+    if (premiereRecherche.current) { premiereRecherche.current = false; return; }
     const t = setTimeout(() => load(search), 300);
     return () => clearTimeout(t);
   }, [search]);

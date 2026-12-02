@@ -3,8 +3,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
 import { lireToutes, messageLecture } from "../lectureArgent.js";
-import { jsPDF } from "jspdf";
-import html2canvas from "html2canvas";
+import { chargerPdf } from "../pdfOutils.js";
 import { waitForImages } from "../receiptTemplate.js";
 
 function fmtDate(d) {
@@ -149,6 +148,7 @@ export default function DepensesRapports({ onClose }) {
     document.body.appendChild(container);
     try {
       await waitForImages(container);
+      const { html2canvas, jsPDF } = await chargerPdf();
       const canvas = await html2canvas(container, { scale: 2, useCORS: true, backgroundColor: "#ffffff" });
       const pdf = new jsPDF({ unit: "mm", format: "a4" });
       const imgW = pdf.internal.pageSize.getWidth() - 20;
@@ -190,6 +190,7 @@ export default function DepensesRapports({ onClose }) {
     document.body.appendChild(container);
     try {
       await waitForImages(container);
+      const { html2canvas, jsPDF } = await chargerPdf();
       const canvas = await html2canvas(container, { scale: 2, useCORS: true, backgroundColor: "#ffffff" });
       const pdf = new jsPDF({ unit: "mm", format: "a4" });
       const imgW = pdf.internal.pageSize.getWidth() - 20;

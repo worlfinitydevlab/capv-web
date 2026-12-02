@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { creerFetchJournal } from "./accesSpecial/journalEcritures.js";
+import { avecSuivi } from "./reseau.js";
 
 const PROD_URL = "https://pvubfvcrbasepeoicoml.supabase.co";
 const PROD_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB2dWJmdmNyYmFzZXBlb2ljb21sIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU5OTM0MTgsImV4cCI6MjEwMTU2OTQxOH0.JnqatPMcjwWTubkW_4v6xzibzZjTy2ll6bJ21KOMN5s";
@@ -13,7 +14,8 @@ const SUPABASE_URL = import.meta.env.DEV ? DEV_URL : PROD_URL;
 const SUPABASE_ANON_KEY = import.meta.env.DEV ? DEV_ANON_KEY : PROD_ANON_KEY;
 
 // Journal des ecritures pendant un acces special a droits temporaires (accesSpecial/journalEcritures.js) : sans effet le reste du temps.
-const OPTIONS_CLIENT = { global: { fetch: creerFetchJournal((...a) => fetch(...a)) } };
+// Les lectures qui recoivent une erreur de passerelle 502/504 sont relancees 2 fois, et un message "Connexion lente" s'affiche apres 4 secondes (reseau.js).
+const OPTIONS_CLIENT = { global: { fetch: creerFetchJournal(avecSuivi((...a) => fetch(...a))) } };
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, OPTIONS_CLIENT);
 
@@ -28,5 +30,6 @@ export function getAuthedClient(token) {
   // pas par les policies RLS de Supabase (RLS desactive sur nos tables).
   // On utilise donc simplement la cle anon, ce qui evite les soucis de verification
   // de notre jeton personnalise par la passerelle Supabase (cle JWT).
-  return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, OPTIONS_CLIENT);
+  // Un seul client pour tout le site (avant : un nouveau client a chaque appel, plus de 270 appels dans le code, chacun avec son gestionnaire de session et ses ecouteurs).
+  return supabase;
 }

@@ -192,7 +192,7 @@ export default function Reports() {
       const { columns, rows } = await r.build();
       if (columns.length === 0) { setError("Aucune donnee (annee active introuvable ?)"); setBusy(""); return; }
       if (format === "excel") await exportExcel(r.type, r.titre, columns, rows);
-      else exportPDF(r.type, r.titre, columns, rows);
+      else await exportPDF(r.type, r.titre, columns, rows);
     } catch (e) {
       setError(e.message || "Erreur d'export");
     }

@@ -5,63 +5,124 @@ import Layout, { IDS_PAGES } from "./components/Layout.jsx";
 import { useDevice } from "./DeviceContext.jsx";
 import { memoireRapideLocale } from "./memoireRapide.js";
 import { pageDeLUrl, ecrirePageUrl, effacerPageUrl } from "./pageUrl.js";
-import Dashboard from "./pages/Dashboard.jsx";
-import Sales from "./pages/Sales.jsx";
-import Students from "./pages/Students.jsx";
-import Inscriptions from "./pages/Inscriptions.jsx";
-import ExamensAdmission from "./pages/ExamensAdmission.jsx";
-import DashboardPedagogie from "./pages/DashboardPedagogie.jsx";
-import DisciplineDashboard from "./pages/DisciplineDashboard.jsx";
-import DisciplineCarnets from "./pages/DisciplineCarnets.jsx";
-import DisciplineSaisie from "./pages/DisciplineSaisie.jsx";
-import DisciplineImprimables from "./pages/DisciplineImprimables.jsx";
-import DisciplineConfig from "./pages/DisciplineConfig.jsx";
-import DisciplineSuivi from "./pages/DisciplineSuivi.jsx";
 import { useEspace } from "./espaceStore.js";
 import { usePermissions } from "./PermissionsContext.jsx";
 import { peutOuvrir } from "./permissionsCatalog.js";
 import AccesRefuse from "./components/AccesRefuse.jsx";
-import Classes from "./pages/Classes.jsx";
-import Years from "./pages/Years.jsx";
-import AnneesPassees from "./pages/AnneesPassees.jsx";
-import Matieres from "./pages/Matieres.jsx";
-import Notes from "./pages/Notes.jsx";
-import SaisieNotes from "./pages/SaisieNotes.jsx";
-import RegleAcademiques from "./pages/RegleAcademiques.jsx";
-import DocumentsImprimables from "./pages/DocumentsImprimables.jsx";
-import SujetsExamens from "./pages/SujetsExamens.jsx";
-import Reductions from "./pages/Reductions.jsx";
-import JournalVersements from "./pages/JournalVersements.jsx";
-import GrandeCaisse from "./pages/GrandeCaisse.jsx";
-import PetiteCaisse from "./pages/PetiteCaisse.jsx";
-import Users from "./pages/Users.jsx";
-import Reports from "./pages/Reports.jsx";
-import Store from "./pages/Store.jsx";
-import StoreProfitability from "./pages/StoreProfitability.jsx";
-import Purchasing from "./pages/Purchasing.jsx";
-import Assignments from "./pages/Assignments.jsx";
-import Programs from "./pages/Programs.jsx";
-import MiscFees from "./pages/MiscFees.jsx";
-import Settings from "./pages/Settings.jsx";
-import InternalRequests from "./pages/InternalRequests.jsx";
-import BSA from "./pages/BSA.jsx";
-import Employees from "./pages/Employees.jsx";
-import Devices from "./pages/Devices.jsx";
-import Cashier from "./pages/Cashier.jsx";
-import Delivery from "./pages/Delivery.jsx";
-import ComptesBancaires from "./pages/ComptesBancaires.jsx";
-import SousCaisses from "./pages/SousCaisses.jsx";
-import PlanComptable from "./pages/PlanComptable.jsx";
-import Ecritures from "./pages/Ecritures.jsx";
-import RevenusDepenses from "./pages/RevenusDepenses.jsx";
-import ComptesFournisseurs from "./pages/ComptesFournisseurs.jsx";
-import ComptesClients from "./pages/ComptesClients.jsx";
-import EtatsFinanciers from "./pages/EtatsFinanciers.jsx";
-import RapprochementBancaire from "./pages/RapprochementBancaire.jsx";
-import Immobilisations from "./pages/Immobilisations.jsx";
-import ClotureCaisse from "./pages/ClotureCaisse.jsx";
-import AccesSpeciaux from "./pages/AccesSpeciaux.jsx";
 import { signalerPage } from "./accesSpecial/accesSpecialStore.js";
+import { pageLazy } from "./pageLazy.js";
+import PageSuspense from "./PageSuspense.jsx";
+
+// Chaque page est telechargee seulement quand on l'ouvre (voir pageLazy.js)
+const Dashboard = pageLazy(() => import("./pages/Dashboard.jsx"));
+const Sales = pageLazy(() => import("./pages/Sales.jsx"));
+const Students = pageLazy(() => import("./pages/Students.jsx"));
+const Inscriptions = pageLazy(() => import("./pages/Inscriptions.jsx"));
+const ExamensAdmission = pageLazy(() => import("./pages/ExamensAdmission.jsx"));
+const DashboardPedagogie = pageLazy(() => import("./pages/DashboardPedagogie.jsx"));
+const DisciplineDashboard = pageLazy(() => import("./pages/DisciplineDashboard.jsx"));
+const DisciplineCarnets = pageLazy(() => import("./pages/DisciplineCarnets.jsx"));
+const DisciplineSaisie = pageLazy(() => import("./pages/DisciplineSaisie.jsx"));
+const DisciplineImprimables = pageLazy(() => import("./pages/DisciplineImprimables.jsx"));
+const DisciplineConfig = pageLazy(() => import("./pages/DisciplineConfig.jsx"));
+const DisciplineSuivi = pageLazy(() => import("./pages/DisciplineSuivi.jsx"));
+const Classes = pageLazy(() => import("./pages/Classes.jsx"));
+const Years = pageLazy(() => import("./pages/Years.jsx"));
+const AnneesPassees = pageLazy(() => import("./pages/AnneesPassees.jsx"));
+const Matieres = pageLazy(() => import("./pages/Matieres.jsx"));
+const Notes = pageLazy(() => import("./pages/Notes.jsx"));
+const SaisieNotes = pageLazy(() => import("./pages/SaisieNotes.jsx"));
+const RegleAcademiques = pageLazy(() => import("./pages/RegleAcademiques.jsx"));
+const DocumentsImprimables = pageLazy(() => import("./pages/DocumentsImprimables.jsx"));
+const SujetsExamens = pageLazy(() => import("./pages/SujetsExamens.jsx"));
+const Reductions = pageLazy(() => import("./pages/Reductions.jsx"));
+const JournalVersements = pageLazy(() => import("./pages/JournalVersements.jsx"));
+const GrandeCaisse = pageLazy(() => import("./pages/GrandeCaisse.jsx"));
+const PetiteCaisse = pageLazy(() => import("./pages/PetiteCaisse.jsx"));
+const Users = pageLazy(() => import("./pages/Users.jsx"));
+const Reports = pageLazy(() => import("./pages/Reports.jsx"));
+const Store = pageLazy(() => import("./pages/Store.jsx"));
+const StoreProfitability = pageLazy(() => import("./pages/StoreProfitability.jsx"));
+const Purchasing = pageLazy(() => import("./pages/Purchasing.jsx"));
+const Assignments = pageLazy(() => import("./pages/Assignments.jsx"));
+const Programs = pageLazy(() => import("./pages/Programs.jsx"));
+const MiscFees = pageLazy(() => import("./pages/MiscFees.jsx"));
+const Settings = pageLazy(() => import("./pages/Settings.jsx"));
+const InternalRequests = pageLazy(() => import("./pages/InternalRequests.jsx"));
+const BSA = pageLazy(() => import("./pages/BSA.jsx"));
+const Employees = pageLazy(() => import("./pages/Employees.jsx"));
+const Devices = pageLazy(() => import("./pages/Devices.jsx"));
+const Cashier = pageLazy(() => import("./pages/Cashier.jsx"));
+const Delivery = pageLazy(() => import("./pages/Delivery.jsx"));
+const ComptesBancaires = pageLazy(() => import("./pages/ComptesBancaires.jsx"));
+const SousCaisses = pageLazy(() => import("./pages/SousCaisses.jsx"));
+const PlanComptable = pageLazy(() => import("./pages/PlanComptable.jsx"));
+const Ecritures = pageLazy(() => import("./pages/Ecritures.jsx"));
+const RevenusDepenses = pageLazy(() => import("./pages/RevenusDepenses.jsx"));
+const ComptesFournisseurs = pageLazy(() => import("./pages/ComptesFournisseurs.jsx"));
+const ComptesClients = pageLazy(() => import("./pages/ComptesClients.jsx"));
+const EtatsFinanciers = pageLazy(() => import("./pages/EtatsFinanciers.jsx"));
+const RapprochementBancaire = pageLazy(() => import("./pages/RapprochementBancaire.jsx"));
+const Immobilisations = pageLazy(() => import("./pages/Immobilisations.jsx"));
+const ClotureCaisse = pageLazy(() => import("./pages/ClotureCaisse.jsx"));
+const AccesSpeciaux = pageLazy(() => import("./pages/AccesSpeciaux.jsx"));
+
+// Page a ouvrir pour chaque identifiant de menu : sert a precharger la page pendant que les droits se chargent
+const PAGE_PAR_ID = {
+  "disc_carnets": DisciplineCarnets,
+  "disc_suivi": DisciplineSuivi,
+  "disc_saisie": DisciplineSaisie,
+  "disc_imprimables": DisciplineImprimables,
+  "disc_config": DisciplineConfig,
+  "inscriptions": Inscriptions,
+  "examens_admission": ExamensAdmission,
+  "annees_passees": AnneesPassees,
+  "matieres": Matieres,
+  "notes": Notes,
+  "saisie-notes": SaisieNotes,
+  "regles-academiques": RegleAcademiques,
+  "documents-imprimables": DocumentsImprimables,
+  "sujets_examens": SujetsExamens,
+  "students": Students,
+  "assignments": Assignments,
+  "programs": Programs,
+  "misc_fees": MiscFees,
+  "settings": Settings,
+  "internal_requests": InternalRequests,
+  "bsa": BSA,
+  "employees": Employees,
+  "devices": Devices,
+  "cashier": Cashier,
+  "delivery": Delivery,
+  "comptes_bancaires": ComptesBancaires,
+  "sous_caisses": SousCaisses,
+  "plan_comptable": PlanComptable,
+  "ecritures": Ecritures,
+  "accounting": RevenusDepenses,
+  "cloture_caisse": ClotureCaisse,
+  "classes": Classes,
+  "years": Years,
+  "reductions": Reductions,
+  "journal": JournalVersements,
+  "expenses_grande": GrandeCaisse,
+  "expenses_petite": PetiteCaisse,
+  "users": Users,
+  "acces_speciaux": AccesSpeciaux,
+  "reports": Reports,
+  "store": Store,
+  "store_profitability": StoreProfitability,
+  "purchasing": Purchasing,
+  "fournisseurs": ComptesFournisseurs,
+  "clients": ComptesClients,
+  "etats_financiers": EtatsFinanciers,
+  "rapprochement": RapprochementBancaire,
+  "immobilisations": Immobilisations,
+  "sales": Sales,
+};
+function composantDe(page, espace) {
+  if (page === "dashboard") return espace === "discipline" ? DisciplineDashboard : espace === "pedagogie" ? DashboardPedagogie : Dashboard;
+  return PAGE_PAR_ID[page];
+}
 
 export default function App() {
   const { user, loading } = useAuth();
@@ -75,6 +136,11 @@ export default function App() {
   const droitsSig = permissions ? permissions.droitsSig : "";
   // Acces special a droits temporaires : chaque page ouverte grace a ces droits entre dans le rapport (accesSpecial/accesSpecialStore.js)
   useEffect(() => { signalerPage(page, espace); }, [page, espace, droitsSig]);
+  // La page demandee commence a se telecharger tout de suite, en meme temps que les droits (au lieu d'attendre qu'ils soient lus)
+  useEffect(() => {
+    const C = composantDe(page, espace);
+    if (C && C.precharger) { try { C.precharger().catch(() => {}); } catch (e) { /* ignore */ } }
+  }, [page, espace]);
   // L'adresse suit le module ouvert (#/espace/page), seulement avec "Memoire rapide". Sans ce privilege, ou session fermee (deconnexion, inactivite) : adresse effacee
   useEffect(() => {
     if (loading) return;
@@ -93,6 +159,7 @@ export default function App() {
 
   return (
     <Layout current={page} onNavigate={setPage}>
+      <PageSuspense cle={pageAffichee}>
       {pageAffichee === "dashboard" && (espace === "discipline" ? <DisciplineDashboard onNavigate={setPage} /> : espace === "pedagogie" ? <DashboardPedagogie /> : <Dashboard />)}
       {pageAffichee === "disc_carnets" && <DisciplineCarnets />}
       {pageAffichee === "disc_suivi" && <DisciplineSuivi />}
@@ -143,6 +210,7 @@ export default function App() {
       {pageAffichee === "rapprochement" && <RapprochementBancaire />}
       {pageAffichee === "immobilisations" && <Immobilisations />}
       {pageAffichee === "sales" && <Sales />}
+      </PageSuspense>
       {pret && !autorise && <AccesRefuse accueil={"dashboard" === page} />}
     </Layout>
   );

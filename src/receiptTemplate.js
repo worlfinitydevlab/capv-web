@@ -1,5 +1,4 @@
-import { jsPDF } from "jspdf";
-import html2canvas from "html2canvas";
+import { chargerPdf } from "./pdfOutils.js";
 
 export function waitForImages(container) {
   const imgs = container.querySelectorAll("img");
@@ -139,6 +138,7 @@ export async function downloadUnifiedReceiptPDF(rec, settings) {
   const el = container.querySelector(".receipt");
   try {
     await waitForImages(el);
+    const { html2canvas, jsPDF } = await chargerPdf();
     const canvas = await html2canvas(el, { scale: 3, useCORS: true, backgroundColor: "#ffffff" });
     const imgData = canvas.toDataURL("image/png");
     const { pdfFormat } = getFormatDimensions(settings);

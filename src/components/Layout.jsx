@@ -9,6 +9,7 @@ import { useDevice } from "../DeviceContext.jsx";
 import EspaceSwitch from "./EspaceSwitch.jsx";
 import BandeauAccesSpecial from "../accesSpecial/BandeauAccesSpecial.jsx";
 import CloucheSujets from "../sujets/CloucheSujets.jsx";
+import IndicateurReseau from "../IndicateurReseau.jsx";
 const ESPACE_ISOLE = { discipline: ["Principal", "Discipline"] }; // Discipline : aucun menu d'economat ni de pedagogie
 const ESPACE_SECTION = { "Discipline": "discipline", "Finances": "finance", "Ressources Humaines": "finance", "Logistique": "finance", "Pedagogie": "pedagogie" };
 
@@ -207,6 +208,7 @@ export default function Layout({ children, current, onNavigate }) {
           </div>
         </header>
         <BandeauAccesSpecial />
+        <IndicateurReseau />
         <main className="app-content">
           {children}
           <div className="dev-tag">Propulse par <strong>Worlfinity DevLab</strong></div>
