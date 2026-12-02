@@ -1,10 +1,13 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
+import { lireToutes, messageLecture } from "../lectureArgent.js";
+import BandeauLecture from "../BandeauLecture.jsx";
 import { genererEcritureAjustementBancaire } from "../accountingHelpers.js";
 
 export default function RapprochementBancaire() {
   const { token } = useAuth();
+  const [erreurLecture, setErreurLecture] = useState("");
   const [comptes, setComptes] = useState([]);
   const [compteId, setCompteId] = useState("");
   const [data, setData] = useState(null);
@@ -51,13 +54,13 @@ export default function RapprochementBancaire() {
     if (!compteId && list && list.length > 0) setCompteId(list[0].id);
   };
 
-  const loadRapprochement = async () => {
+  const loadRapprochementBrut = async () => {
     if (!compteId) return;
     const supabase = getAuthedClient(token);
     const { data: compte } = await supabase.from("comptes_bancaires").select("*").eq("id", compteId).maybeSingle();
     if (!compte) return;
-    const { data: transfertsSource } = await supabase.from("transferts_internes").select("*").eq("source_type", "banque").eq("source_compte_uuid", compteId);
-    const { data: transfertsDest } = await supabase.from("transferts_internes").select("*").eq("destination_type", "banque").eq("destination_compte_uuid", compteId);
+    const transfertsSource = await lireToutes(supabase, "transferts_internes", "*", (q) => q.eq("source_type", "banque").eq("source_compte_uuid", compteId));
+    const transfertsDest = await lireToutes(supabase, "transferts_internes", "*", (q) => q.eq("destination_type", "banque").eq("destination_compte_uuid", compteId));
     const transferts = [...(transfertsSource || []), ...(transfertsDest || [])];
     const { data: ajustements } = await supabase.from("ajustements_bancaires").select("*").eq("compte_bancaire_uuid", compteId);
     const items = [];
@@ -76,6 +79,17 @@ export default function RapprochementBancaire() {
     const soldePointe = Number(compte.solde_initial) + items.filter((i) => i.rapproche).reduce((s, i) => s + i.montant, 0);
     const { data: dernierRapprochements } = await supabase.from("rapprochements_bancaires").select("*").eq("compte_bancaire_uuid", compteId).order("created_at", { ascending: false }).limit(1);
     setData({ items, solde_comptable: soldeComptable, solde_pointe: soldePointe, dernier_rapprochement: (dernierRapprochements && dernierRapprochements[0]) || null });
+  };
+  const loadRapprochement = async (...a) => {
+    try {
+      const r = await loadRapprochementBrut(...a);
+      setErreurLecture("");
+      return r;
+    } catch (e) {
+      setErreurLecture(messageLecture(e));
+      setData(null);
+      return undefined;
+    }
   };
 
   useEffect(() => { loadComptes(); }, []);
@@ -142,6 +156,8 @@ export default function RapprochementBancaire() {
           <p className="page-subtitle">Pointage des transactions et frais bancaires</p>
         </div>
       </div>
+
+      <BandeauLecture erreur={erreurLecture} onRetry={loadRapprochement} />
 
       <div className="form-card" style={{ marginBottom: "22px" }}>
         <div className="form-group">

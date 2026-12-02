@@ -1,6 +1,8 @@
 ﻿import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireToutes, messageLecture } from "../lectureArgent.js";
+import BandeauLecture from "../BandeauLecture.jsx";
 import { useYear } from "../YearContext.jsx";
 import { useSettings } from "../SettingsContext.jsx";
 import { getSalutation, getMotivation, getPeriodEmoji } from "../smartMessages.js";
@@ -19,52 +21,62 @@ export default function Dashboard() {
   const { token, user } = useAuth();
   const { currentYear } = useYear();
   const { settings } = useSettings();
+  const [erreurLecture, setErreurLecture] = useState("");
   const [stats, setStats] = useState({});
 
-  const load = async () => {
+  const loadBrut = async () => {
     if (!currentYear) return;
     const supabase = getAuthedClient(token);
     const yearId = currentYear.id;
     const today = new Date().toISOString().slice(0, 10);
     const monthPrefix = new Date().toISOString().slice(0, 7);
 
-    const { data: paysJour } = await supabase.from("payments").select("montant").eq("academic_year_uuid", yearId).eq("statut", "valide").gte("created_at", today);
+    const [paysJour, ventesJourData, miscJourData, progJourData, paysMois, ventesData, miscMoisData, progMoisData, depData, assigns, comptesBanc, allTransferts, decEnAttente, cloturesEnAttente, items] = await Promise.all([
+      lireToutes(supabase, "payments", "montant", (q) => q.eq("academic_year_uuid", yearId).eq("statut", "valide").gte("created_at", today)),
+      lireToutes(supabase, "sales", "montant_total, date_emission", (q) => q.eq("academic_year_uuid", yearId).neq("statut", "annule")),
+      lireToutes(supabase, "misc_fee_payments", "montant, created_at", (q) => q.eq("statut", "valide")),
+      lireToutes(supabase, "program_payments", "montant, created_at", (q) => q.eq("statut", "valide")),
+      lireToutes(supabase, "payments", "montant, created_at", (q) => q.eq("academic_year_uuid", yearId).eq("statut", "valide")),
+      lireToutes(supabase, "sales", "montant_total, date_emission, statut", (q) => q.eq("academic_year_uuid", yearId).neq("statut", "annule")),
+      lireToutes(supabase, "misc_fee_payments", "montant, created_at", (q) => q.eq("statut", "valide")),
+      lireToutes(supabase, "program_payments", "montant, created_at", (q) => q.eq("statut", "valide")),
+      lireToutes(supabase, "expenses", "montant, created_at, statut, caisse_type", (q) => q.or("academic_year_uuid.eq." + yearId + ",academic_year_uuid.is.null").in("statut", ["finalisee", "approuve"]).eq("caisse_type", "grande")),
+      lireToutes(supabase, "assignments", "student_uuid, class_uuid", (q) => q.eq("academic_year_uuid", yearId).is("deleted_at", null)),
+      lireToutes(supabase, "comptes_bancaires", "*", (q) => q.eq("statut", "actif").order("nom")),
+      lireToutes(supabase, "transferts_internes", "*", (q) => q.eq("statut", "valide")),
+      lireToutes(supabase, "expenses", "id, montant", (q) => q.eq("statut", "en_attente_finalisation")),
+      lireToutes(supabase, "clotures_caisse", "id", (q) => q.neq("statut", "verifie")),
+      lireToutes(supabase, "items", "*")
+    ]);
     const revJourFrais = (paysJour || []).reduce((s, p) => s + Number(p.montant), 0);
 
-    const { data: ventesJourData } = await supabase.from("sales").select("montant_total, date_emission").eq("academic_year_uuid", yearId).neq("statut", "annule");
     const revJourVentes = (ventesJourData || []).filter((s) => (s.date_emission || "").startsWith(today)).reduce((s, v) => s + Number(v.montant_total), 0);
 
-    const { data: miscJourData } = await supabase.from("misc_fee_payments").select("montant, created_at").eq("statut", "valide");
     const revJourDivers = (miscJourData || []).filter((p) => (p.created_at || "").startsWith(today)).reduce((s, p) => s + Number(p.montant), 0);
 
-    const { data: progJourData } = await supabase.from("program_payments").select("montant, created_at").eq("statut", "valide");
     const revJourProg = (progJourData || []).filter((p) => (p.created_at || "").startsWith(today)).reduce((s, p) => s + Number(p.montant), 0);
 
     const revJour = revJourFrais + revJourVentes + revJourDivers + revJourProg;
 
-    const { data: paysMois } = await supabase.from("payments").select("montant, created_at").eq("academic_year_uuid", yearId).eq("statut", "valide");
     const revMoisFrais = (paysMois || []).filter((p) => (p.created_at || "").slice(0, 7) === monthPrefix).reduce((s, p) => s + Number(p.montant), 0);
 
-    const { data: ventesData } = await supabase.from("sales").select("montant_total, date_emission, statut").eq("academic_year_uuid", yearId).neq("statut", "annule");
     const ventesMois = (ventesData || []).filter((s) => (s.date_emission || "").slice(0, 7) === monthPrefix).reduce((s, v) => s + Number(v.montant_total), 0);
 
-    const { data: miscMoisData } = await supabase.from("misc_fee_payments").select("montant, created_at").eq("statut", "valide");
     const revMoisDivers = (miscMoisData || []).filter((p) => (p.created_at || "").slice(0, 7) === monthPrefix).reduce((s, p) => s + Number(p.montant), 0);
 
-    const { data: progMoisData } = await supabase.from("program_payments").select("montant, created_at").eq("statut", "valide");
     const revMoisProg = (progMoisData || []).filter((p) => (p.created_at || "").slice(0, 7) === monthPrefix).reduce((s, p) => s + Number(p.montant), 0);
 
-    const { data: depData } = await supabase.from("expenses").select("montant, created_at, statut, caisse_type").or("academic_year_uuid.eq." + yearId + ",academic_year_uuid.is.null").in("statut", ["finalisee", "approuve"]).eq("caisse_type", "grande");
     const depMois = (depData || []).filter((d) => (d.created_at || "").slice(0, 7) === monthPrefix).reduce((s, d) => s + Number(d.montant), 0);
 
-    const { data: assigns } = await supabase.from("assignments").select("student_uuid, class_uuid").eq("academic_year_uuid", yearId).is("deleted_at", null);
     const inscrits = new Set((assigns || []).map((a) => a.student_uuid)).size;
 
     let debiteurs = 0, totalCreances = 0;
     if (assigns && assigns.length > 0) {
       const classIds = [...new Set(assigns.map((a) => a.class_uuid))];
-      const { data: fees } = await supabase.from("class_fees").select("*").in("class_uuid", classIds);
-      const { data: pays } = await supabase.from("payments").select("student_uuid, fee_uuid, montant").eq("academic_year_uuid", yearId).eq("statut", "valide");
+      const [fees, pays] = await Promise.all([
+        lireToutes(supabase, "class_fees", "*", (q) => q.in("class_uuid", classIds)),
+        lireToutes(supabase, "payments", "student_uuid, fee_uuid, montant", (q) => q.eq("academic_year_uuid", yearId).eq("statut", "valide"))
+      ]);
       const dette = new Set();
       for (const a of assigns) {
         const feesClasse = (fees || []).filter((f) => f.class_uuid === a.class_uuid);
@@ -78,48 +90,44 @@ export default function Dashboard() {
     }
 
     const computeSolde = async (type) => {
+      const [p1, p2, p3, p4, decs, exps, tr, transfersOut, transfersIn] = await Promise.all([
+        type === "grande" ? lireToutes(supabase, "payments", "montant", (q) => q.eq("statut", "valide")) : [],
+        type === "grande" ? lireToutes(supabase, "sales", "montant_total", (q) => q.neq("statut", "annule")) : [],
+        type === "grande" ? lireToutes(supabase, "misc_fee_payments", "montant", (q) => q.eq("statut", "valide")) : [],
+        type === "grande" ? lireToutes(supabase, "program_payments", "montant", (q) => q.eq("statut", "valide")) : [],
+        lireToutes(supabase, "caisse_decaissements", "montant", (q) => q.eq("caisse_type", type).neq("statut", "annule")),
+        lireToutes(supabase, "expenses", "montant", (q) => q.eq("caisse_type", type).is("decaissement_id", null).in("statut", ["finalisee", "approuve"])),
+        type === "petite" ? lireToutes(supabase, "caisse_decaissements", "montant", (q) => q.eq("caisse_type", "grande").eq("motif", "Transfert vers Petite Caisse").neq("statut", "annule")) : [],
+        lireToutes(supabase, "transferts_internes", "montant", (q) => q.eq("source_type", type).eq("statut", "valide")),
+        lireToutes(supabase, "transferts_internes", "montant", (q) => q.eq("destination_type", type).eq("statut", "valide"))
+      ]);
       let encaissements = 0;
       if (type === "grande") {
-        const { data: p1 } = await supabase.from("payments").select("montant").eq("statut", "valide");
-        const { data: p2 } = await supabase.from("sales").select("montant_total").neq("statut", "annule");
-        const { data: p3 } = await supabase.from("misc_fee_payments").select("montant").eq("statut", "valide");
-        const { data: p4 } = await supabase.from("program_payments").select("montant").eq("statut", "valide");
         encaissements = (p1 || []).reduce((s, r) => s + Number(r.montant), 0) + (p2 || []).reduce((s, r) => s + Number(r.montant_total), 0) + (p3 || []).reduce((s, r) => s + Number(r.montant), 0) + (p4 || []).reduce((s, r) => s + Number(r.montant), 0);
       }
-      const { data: decs } = await supabase.from("caisse_decaissements").select("montant").eq("caisse_type", type).neq("statut", "annule");
       const decaissements = (decs || []).reduce((s, r) => s + Number(r.montant), 0);
-      const { data: exps } = await supabase.from("expenses").select("montant").eq("caisse_type", type).is("decaissement_id", null).in("statut", ["finalisee", "approuve"]);
       const depensesDirectes = (exps || []).reduce((s, r) => s + Number(r.montant), 0);
       let transfertsRecus = 0;
       if (type === "petite") {
-        const { data: tr } = await supabase.from("caisse_decaissements").select("montant").eq("caisse_type", "grande").eq("motif", "Transfert vers Petite Caisse").neq("statut", "annule");
         transfertsRecus = (tr || []).reduce((s, r) => s + Number(r.montant), 0);
       }
-      const { data: transfersOut } = await supabase.from("transferts_internes").select("montant").eq("source_type", type).eq("statut", "valide");
       const transfersOutTotal = (transfersOut || []).reduce((s, r) => s + Number(r.montant), 0);
-      const { data: transfersIn } = await supabase.from("transferts_internes").select("montant").eq("destination_type", type).eq("statut", "valide");
       const transfersInTotal = (transfersIn || []).reduce((s, r) => s + Number(r.montant), 0);
       return encaissements - decaissements - depensesDirectes + transfertsRecus - transfersOutTotal + transfersInTotal;
     };
-    const soldeGrande = await computeSolde("grande");
-    const soldePetite = await computeSolde("petite");
+    const [soldeGrande, soldePetite] = await Promise.all([computeSolde("grande"), computeSolde("petite")]);
 
-    const { data: comptesBanc } = await supabase.from("comptes_bancaires").select("*").eq("statut", "actif").order("nom");
-    const { data: allTransferts } = await supabase.from("transferts_internes").select("*").eq("statut", "valide");
     const comptesSoldes = (comptesBanc || []).map((c) => {
       const entrees = (allTransferts || []).filter((t) => t.destination_type === "banque" && t.destination_compte_uuid === c.id).reduce((s, t) => s + Number(t.montant), 0);
       const sorties = (allTransferts || []).filter((t) => t.source_type === "banque" && t.source_compte_uuid === c.id).reduce((s, t) => s + Number(t.montant), 0);
       return { ...c, solde: Number(c.solde_initial) + entrees - sorties };
     });
 
-    const { data: decEnAttente } = await supabase.from("expenses").select("id, montant").eq("statut", "en_attente_finalisation");
     const decEnAttenteTotal = (decEnAttente || []).reduce((s, r) => s + Number(r.montant), 0);
     const decEnAttenteNb = (decEnAttente || []).length;
 
-    const { data: cloturesEnAttente } = await supabase.from("clotures_caisse").select("id").neq("statut", "verifie");
     const cloturesEnAttenteNb = (cloturesEnAttente || []).length;
 
-    const { data: items } = await supabase.from("items").select("*");
     const valeurStock = (items || []).reduce((s, i) => {
       const stock = i.a_tailles ? (i.stock_initial_total || 0) : (i.stock_disponible || 0);
       return s + stock * (i.prix_achat || 0);
@@ -142,9 +150,20 @@ export default function Dashboard() {
       clotures_attente_nb: cloturesEnAttenteNb
     });
   };
+  const load = async (...a) => {
+    try {
+      const r = await loadBrut(...a);
+      setErreurLecture("");
+      return r;
+    } catch (e) {
+      setErreurLecture(messageLecture(e));
+      setStats({ indisponible: true });
+      return undefined;
+    }
+  };
   useEffect(() => { load(); }, [token, currentYear]);
 
-  const fmt = (n) => Number(n || 0).toLocaleString();
+  const fmt = (n) => (stats.indisponible ? "—" : Number(n || 0).toLocaleString());
   const etab = (settings && settings.nom_etablissement) || "Collège Adventiste de Pétion-Ville";
 
   return (
@@ -157,6 +176,7 @@ export default function Dashboard() {
         <h1 className="page-title">Tableau de bord</h1>
         <p className="page-subtitle">Vue d'ensemble - {etab}{currentYear ? " - Année " + currentYear.nom : ""}</p>
       </div>
+      <BandeauLecture erreur={erreurLecture} onRetry={load} />
 
       <div className="kpi-grid">
         <KpiCard label="Revenus du jour" value={fmt(stats.revenus_jour) + " HTG"} hint="Aujourd'hui" color="var(--ok)" />

@@ -3,6 +3,7 @@ import { useVerrou } from "../verrouEnvoi.js";
 import { useAuth } from "../AuthContext.jsx";
 import DepensesRapports from "./DepensesRapports.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
+import { lireToutes } from "../lectureArgent.js";
 import { useYear } from "../YearContext.jsx";
 
 const STATUT_BADGE = {
@@ -128,8 +129,7 @@ export default function GrandeCaisse() {
     setError("");
     try {
       const supabase = getAuthedClient(token);
-      const { data, error: e } = await supabase.from("expenses").select("*").eq("caisse_type", "grande").order("created_at", { ascending: false });
-      if (e) throw e;
+      const data = await lireToutes(supabase, "expenses", "*", (q) => q.eq("caisse_type", "grande").order("created_at", { ascending: false }));
       let filtered = data || [];
       if (search) {
         const q = search.toLowerCase();

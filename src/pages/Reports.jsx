@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireToutes } from "../lectureArgent.js";
 import { exportExcel, exportPDF } from "../exportUtils.js";
 import { useYear } from "../YearContext.jsx";
 
@@ -56,7 +57,7 @@ export default function Reports() {
 
   const buildStudents = async () => {
     const supabase = getAuthedClient(token);
-    const { data } = await supabase.from("students").select("matricule, nom, prenom, sexe, telephone, nom_parent, telephone_parent, statut").order("nom");
+    const data = await lireToutes(supabase, "students", "matricule, nom, prenom, sexe, telephone, nom_parent, telephone_parent, statut", (q) => q.order("nom"));
     return {
       columns: [
         { header: "Matricule", key: "matricule" }, { header: "Nom", key: "nom" }, { header: "Prenom", key: "prenom" },
@@ -70,8 +71,8 @@ export default function Reports() {
   const buildPayments = async () => {
     const supabase = getAuthedClient(token);
     if (!year) return { columns: [], rows: [] };
-    const { data: pays } = await supabase.from("payments").select("receipt_number, fee_nom, montant, monnaie, nom_caissier, statut, created_at, student_uuid").eq("academic_year_uuid", year.id).order("created_at", { ascending: false });
-    const { data: students } = await supabase.from("students").select("id, nom, prenom");
+    const pays = await lireToutes(supabase, "payments", "receipt_number, fee_nom, montant, monnaie, nom_caissier, statut, created_at, student_uuid", (q) => q.eq("academic_year_uuid", year.id).order("created_at", { ascending: false }));
+    const students = await lireToutes(supabase, "students", "id, nom, prenom");
     const sMap = Object.fromEntries((students || []).map((s) => [s.id, s.prenom + " " + s.nom]));
     const rows = (pays || []).map((p) => ({ ...p, eleve: sMap[p.student_uuid] || "-", date: new Date(p.created_at).toLocaleDateString() }));
     return {
@@ -87,9 +88,9 @@ export default function Reports() {
   const buildSales = async () => {
     const supabase = getAuthedClient(token);
     if (!year) return { columns: [], rows: [] };
-    const { data: sales } = await supabase.from("sales").select("receipt_number, montant_total, monnaie, statut, date_emission, nom_caissier, student_uuid, customer_uuid").eq("academic_year_uuid", year.id).order("date_emission", { ascending: false });
-    const { data: students } = await supabase.from("students").select("id, nom, prenom");
-    const { data: customers } = await supabase.from("customers").select("id, nom");
+    const sales = await lireToutes(supabase, "sales", "receipt_number, montant_total, monnaie, statut, date_emission, nom_caissier, student_uuid, customer_uuid", (q) => q.eq("academic_year_uuid", year.id).order("date_emission", { ascending: false }));
+    const students = await lireToutes(supabase, "students", "id, nom, prenom");
+    const customers = await lireToutes(supabase, "customers", "id, nom");
     const sMap = Object.fromEntries((students || []).map((s) => [s.id, s.prenom + " " + s.nom]));
     const cMap = Object.fromEntries((customers || []).map((c) => [c.id, c.nom]));
     const rows = (sales || []).map((s) => ({
@@ -111,12 +112,12 @@ export default function Reports() {
     const supabase = getAuthedClient(token);
     if (!year) return { columns: [], rows: [] };
 
-    const { data: assign } = await supabase.from("assignments").select("student_uuid, class_uuid").eq("academic_year_uuid", year.id);
+    const assign = await lireToutes(supabase, "assignments", "student_uuid, class_uuid", (q) => q.eq("academic_year_uuid", year.id));
     const { data: classes } = await supabase.from("classes").select("id, nom");
-    const { data: fees } = await supabase.from("class_fees").select("id, class_uuid, nom, montant, monnaie");
-    const { data: students } = await supabase.from("students").select("id, matricule, nom, prenom");
-    const { data: reds } = await supabase.from("reductions").select("*").eq("statut", "active");
-    const { data: pays } = await supabase.from("payments").select("student_uuid, fee_uuid, montant").eq("academic_year_uuid", year.id).eq("statut", "valide");
+    const fees = await lireToutes(supabase, "class_fees", "id, class_uuid, nom, montant, monnaie");
+    const students = await lireToutes(supabase, "students", "id, matricule, nom, prenom");
+    const reds = await lireToutes(supabase, "reductions", "*", (q) => q.eq("statut", "active"));
+    const pays = await lireToutes(supabase, "payments", "student_uuid, fee_uuid, montant", (q) => q.eq("academic_year_uuid", year.id).eq("statut", "valide"));
 
     const classMap = Object.fromEntries((classes || []).map((c) => [c.id, c.nom]));
     const studentMap = Object.fromEntries((students || []).map((s) => [s.id, s]));
@@ -157,8 +158,8 @@ export default function Reports() {
     const debutISO = new Date(debut).toISOString();
     const finISO = new Date(new Date(fin).getTime() + 24 * 60 * 60 * 1000 - 1).toISOString();
 
-    const { data: pays } = await supabase.from("payments").select("montant, monnaie, created_at").eq("statut", "valide").gte("created_at", debutISO).lte("created_at", finISO);
-    const { data: exps } = await supabase.from("expenses").select("categorie, montant, monnaie, created_at").eq("statut", "approuve").gte("created_at", debutISO).lte("created_at", finISO);
+    const pays = await lireToutes(supabase, "payments", "montant, monnaie, created_at", (q) => q.eq("statut", "valide").gte("created_at", debutISO).lte("created_at", finISO));
+    const exps = await lireToutes(supabase, "expenses", "categorie, montant, monnaie, created_at", (q) => q.eq("statut", "approuve").gte("created_at", debutISO).lte("created_at", finISO));
 
     const revenuHTG = (pays || []).filter((p) => p.monnaie === "HTG").reduce((s, p) => s + Number(p.montant), 0);
     const revenuUSD = (pays || []).filter((p) => p.monnaie === "USD").reduce((s, p) => s + Number(p.montant), 0);

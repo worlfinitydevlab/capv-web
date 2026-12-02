@@ -3,6 +3,8 @@ import { useVerrou } from "../verrouEnvoi.js";
 import { useAuth } from "../AuthContext.jsx";
 import DepensesRapports from "./DepensesRapports.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
+import { lireToutes, messageLecture } from "../lectureArgent.js";
+import BandeauLecture from "../BandeauLecture.jsx";
 import { useYear } from "../YearContext.jsx";
 
 const STATUT_BADGE = {
@@ -18,6 +20,7 @@ export default function PetiteCaisse() {
   const { token, user } = useAuth();
   const [envoi, garder] = useVerrou();   // un seul enregistrement a la fois : 2e clic ignore, bouton grise
   const { currentYear: year } = useYear();
+  const [erreurLecture, setErreurLecture] = useState("");
   const [expenses, setExpenses] = useState([]);
   const [categories, setCategories] = useState([]);
   const [catUsage, setCatUsage] = useState({});
@@ -97,15 +100,28 @@ export default function PetiteCaisse() {
     return !!(perm && perm[action]);
   };
 
-  const loadSolde = async () => {
+  const loadSoldeBrut = async () => {
     const supabase = getAuthedClient(token);
-    const { data: transferts } = await supabase.from("caisse_decaissements").select("montant").eq("caisse_type", "grande").eq("motif", "Transfert vers Petite Caisse").neq("statut", "annule");
-    const { data: decs } = await supabase.from("caisse_decaissements").select("montant").eq("caisse_type", "petite").neq("statut", "annule");
-    const { data: directes } = await supabase.from("expenses").select("montant").eq("caisse_type", "petite").is("decaissement_id", null).in("statut", ["finalisee", "approuve"]);
+    const [transferts, decs, directes] = await Promise.all([
+      lireToutes(supabase, "caisse_decaissements", "montant", (q) => q.eq("caisse_type", "grande").eq("motif", "Transfert vers Petite Caisse").neq("statut", "annule")),
+      lireToutes(supabase, "caisse_decaissements", "montant", (q) => q.eq("caisse_type", "petite").neq("statut", "annule")),
+      lireToutes(supabase, "expenses", "montant", (q) => q.eq("caisse_type", "petite").is("decaissement_id", null).in("statut", ["finalisee", "approuve"]))
+    ]);
     const recu = (transferts || []).reduce((a, t) => a + t.montant, 0);
     const sorti = (decs || []).reduce((a, d) => a + d.montant, 0);
     const directesTotal = (directes || []).reduce((a, d) => a + d.montant, 0);
     setSolde(recu - sorti - directesTotal);
+  };
+  const loadSolde = async (...a) => {
+    try {
+      const r = await loadSoldeBrut(...a);
+      setErreurLecture("");
+      return r;
+    } catch (e) {
+      setErreurLecture(messageLecture(e));
+      setSolde(null);
+      return undefined;
+    }
   };
 
   const loadAux = async () => {
@@ -134,8 +150,7 @@ export default function PetiteCaisse() {
     setError("");
     try {
       const supabase = getAuthedClient(token);
-      const { data, error: e } = await supabase.from("expenses").select("*").eq("caisse_type", "petite").order("created_at", { ascending: false });
-      if (e) throw e;
+      const data = await lireToutes(supabase, "expenses", "*", (q) => q.eq("caisse_type", "petite").order("created_at", { ascending: false }));
       let filtered = data || [];
       if (search) {
         const q = search.toLowerCase();
@@ -163,6 +178,7 @@ export default function PetiteCaisse() {
     setError("");
     if (!form.categorie) { setError("Choisissez une categorie"); return; }
     if (!form.montant || Number(form.montant) <= 0) { setError("Montant invalide"); return; }
+    if (solde === null) { setError("Le solde de la Petite Caisse n'a pas pu etre lu : depense impossible pour le moment. Reessayez."); return; }
     if (Number(form.montant) > solde) { setError("Solde insuffisant dans la Petite Caisse (disponible : " + fmt(solde) + " HTG)"); return; }
     try {
       const supabase = getAuthedClient(token);
@@ -255,7 +271,7 @@ export default function PetiteCaisse() {
       const allowed = await checkUserPerm(supabase, transferCreds.username, "petite_caisse_alimentation", "peut_creer");
       if (!allowed) { setTransferError("Ce compte n'a pas la permission d'alimenter la Petite Caisse"); setTransferBusy(false); return; }
 
-      const { data: encGrande } = await supabase.from("expenses").select("montant").eq("caisse_type", "grande").in("statut", ["finalisee", "approuve"]);
+      const encGrande = await lireToutes(supabase, "expenses", "montant", (q) => q.eq("caisse_type", "grande").in("statut", ["finalisee", "approuve"]));
       const soldeGrandeExpenses = (encGrande || []).reduce((a, x) => a + x.montant, 0);
 
       const yr = new Date().getFullYear();
@@ -324,10 +340,11 @@ export default function PetiteCaisse() {
       </div>
 
       {msg && <div className="receipt-banner" style={{ marginBottom: "18px" }}>{msg}</div>}
+      <BandeauLecture erreur={erreurLecture} onRetry={loadSolde} />
       {error && <div className="login-error" style={{ marginBottom: "16px" }}>{error}</div>}
 
       <div className="kpi-grid" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
-        <div className="kpi-card"><div className="kpi-label">Solde disponible</div><div className="kpi-value" style={{ color: solde < 0 ? "var(--err)" : "var(--ok)" }}>{fmt(solde)} HTG</div></div>
+        <div className="kpi-card"><div className="kpi-label">Solde disponible</div><div className="kpi-value" style={{ color: solde < 0 ? "var(--err)" : "var(--ok)" }}>{solde === null ? "—" : fmt(solde) + " HTG"}</div></div>
         <div className="kpi-card"><div className="kpi-label">Plafond</div><div className="kpi-value">{fmt(config.petite_caisse_plafond)} HTG</div></div>
         <div className="kpi-card"><div className="kpi-label">Total approuv&eacute;</div><div className="kpi-value" style={{ color: "var(--err)" }}>{fmt(totalApprouve)} HTG</div></div>
         <div className="kpi-card"><div className="kpi-label">En attente</div><div className="kpi-value" style={{ color: "var(--gold)" }}>{nbAttente}</div></div>

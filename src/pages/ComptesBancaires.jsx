@@ -1,6 +1,8 @@
 ﻿import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireToutes, messageLecture } from "../lectureArgent.js";
+import BandeauLecture from "../BandeauLecture.jsx";
 import { usePermissions } from "../PermissionsContext.jsx";
 
 import { genererEcritureTransfert } from "../accountingHelpers.js";
@@ -8,6 +10,7 @@ import { genererEcritureTransfert } from "../accountingHelpers.js";
 export default function ComptesBancaires() {
   const { token, user } = useAuth();
   const { can } = usePermissions();
+  const [erreurLecture, setErreurLecture] = useState("");
   const [tab, setTab] = useState("comptes");
   const [comptes, setComptes] = useState([]);
   const [transferts, setTransferts] = useState([]);
@@ -39,10 +42,10 @@ export default function ComptesBancaires() {
     setTransferts(data || []);
   };
 
-  const computeSoldes = async (comptesList) => {
+  const computeSoldesBrut = async (comptesList) => {
     if (!token || !comptesList.length) return;
     const supabase = getAuthedClient(token);
-    const { data: allTransferts } = await supabase.from("transferts_internes").select("*").eq("statut", "valide");
+    const allTransferts = await lireToutes(supabase, "transferts_internes", "*", (q) => q.eq("statut", "valide"));
     const map = {};
     for (const c of comptesList) {
       const entrees = (allTransferts || []).filter((t) => t.destination_type === "banque" && t.destination_compte_uuid === c.id).reduce((s, t) => s + Number(t.montant), 0);
@@ -50,6 +53,17 @@ export default function ComptesBancaires() {
       map[c.id] = Number(c.solde_initial) + entrees - sorties;
     }
     setSoldes(map);
+  };
+  const computeSoldes = async (...a) => {
+    try {
+      const r = await computeSoldesBrut(...a);
+      setErreurLecture("");
+      return r;
+    } catch (e) {
+      setErreurLecture(messageLecture(e));
+      setSoldes({});
+      return undefined;
+    }
   };
 
   const loadAll = async () => {
@@ -148,6 +162,7 @@ export default function ComptesBancaires() {
       </div>
 
       {error && !modalOpen && !transferModalOpen && <div className="login-error" style={{ margin: "16px 0" }}>{error}</div>}
+      <BandeauLecture erreur={erreurLecture} onRetry={loadAll} />
 
       {tab === "comptes" && (
         <>
@@ -156,7 +171,7 @@ export default function ComptesBancaires() {
             {comptes.map((c) => (
               <div key={c.id} className="kpi-card" style={{ opacity: c.statut === "actif" ? 1 : 0.5 }}>
                 <div className="kpi-label">{c.nom} {c.statut !== "actif" && <span className="badge badge-gray">Inactif</span>}</div>
-                <div className="kpi-value" style={{ color: "var(--navy)" }}>{fmt(soldes[c.id])} {c.devise}</div>
+                <div className="kpi-value" style={{ color: "var(--navy)" }}>{erreurLecture ? "—" : fmt(soldes[c.id])} {c.devise}</div>
                 <div className="kpi-hint">{c.banque || "-"} {c.numero_compte ? "- " + c.numero_compte : ""}</div>
                 <div style={{ marginTop: "8px", display: "flex", gap: "6px" }}>
                   {can("comptes_bancaires","modifier") && <button className="btn-sm btn-blue" onClick={() => openEditCompte(c)}>Modifier</button>}

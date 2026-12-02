@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
+import { lireToutes, messageLecture } from "../lectureArgent.js";
+import BandeauLecture from "../BandeauLecture.jsx";
 import { useSettings } from "../SettingsContext.jsx";
 import { useYear } from "../YearContext.jsx";
 import { useDroit } from "../PermissionsContext.jsx";
@@ -13,6 +15,7 @@ export default function CaisseDecaissement() {
   const { settings } = useSettings();
   const { currentYear } = useYear();
   const dDec = useDroit("caisse_decaissement");
+  const [erreurLecture, setErreurLecture] = useState("");
   const [journal, setJournal] = useState({ encaissements: 0, decaissements: 0, solde: 0, mouvements: [] });
   const [lastReceipt, setLastReceipt] = useState(null);
   const [description, setDescription] = useState("");
@@ -43,15 +46,17 @@ export default function CaisseDecaissement() {
     return { ok: true };
   };
 
-  const loadJournal = async () => {
+  const loadJournalBrut = async () => {
     const supabase = getAuthedClient(token);
     const today = new Date().toISOString().slice(0, 10);
 
-    const { data: pays } = await supabase.from("payments").select("receipt_number, created_at, montant").eq("statut", "valide");
-    const { data: sales } = await supabase.from("sales").select("receipt_number, date_emission, montant_total").neq("statut", "annule");
-    const { data: miscs } = await supabase.from("misc_fee_payments").select("receipt_number, created_at, montant").eq("statut", "valide");
-    const { data: progs } = await supabase.from("program_payments").select("receipt_number, created_at, montant").eq("statut", "valide");
-    const { data: decs } = await supabase.from("caisse_decaissements").select("*").eq("caisse_type", "grande").neq("statut", "annule");
+    const [pays, sales, miscs, progs, decs] = await Promise.all([
+      lireToutes(supabase, "payments", "receipt_number, created_at, montant", (q) => q.eq("statut", "valide")),
+      lireToutes(supabase, "sales", "receipt_number, date_emission, montant_total", (q) => q.neq("statut", "annule")),
+      lireToutes(supabase, "misc_fee_payments", "receipt_number, created_at, montant", (q) => q.eq("statut", "valide")),
+      lireToutes(supabase, "program_payments", "receipt_number, created_at, montant", (q) => q.eq("statut", "valide")),
+      lireToutes(supabase, "caisse_decaissements", "*", (q) => q.eq("caisse_type", "grande").neq("statut", "annule"))
+    ]);
 
     const isToday = (d) => (d || "").startsWith(today);
 
@@ -75,6 +80,17 @@ export default function CaisseDecaissement() {
     for (const m of mouvements) { running += m.entree - m.sortie; m.solde = running; }
 
     setJournal({ encaissements: totalEnc, decaissements: totalDec, solde: totalEnc - totalDec, mouvements });
+  };
+  const loadJournal = async (...a) => {
+    try {
+      const r = await loadJournalBrut(...a);
+      setErreurLecture("");
+      return r;
+    } catch (e) {
+      setErreurLecture(messageLecture(e));
+      setJournal({ encaissements: 0, decaissements: 0, solde: 0, mouvements: [], indisponible: true });
+      return undefined;
+    }
   };
 
   const loadCategories = async () => {
@@ -111,6 +127,7 @@ export default function CaisseDecaissement() {
     if (!dDec.creer) { setError("Vous n'avez pas le droit de creer un decaissement."); return; }
     if (!montant || montantNum <= 0) { setError("Montant invalide"); return; }
     if (!beneficiaire.trim()) { setError("Le beneficiaire est requis"); return; }
+    if (journal.indisponible) { setError("Le journal du jour n'a pas pu etre lu : decaissement impossible pour le moment. Reessayez."); return; }
     if (montantNum > journal.solde) { setError("Solde insuffisant dans la caisse aujourd'hui (disponible: " + fmt(journal.solde) + " HTG)"); return; }
     setConfirmPassword(""); setConfirmError(""); setConfirmOpen(true);
   };
@@ -160,6 +177,7 @@ export default function CaisseDecaissement() {
 
   return (
     <div>
+      <BandeauLecture erreur={erreurLecture} onRetry={loadJournal} />
       {msg && (
         <div className="receipt-banner" style={{ marginBottom: "18px" }}>
           <span>{msg}</span>
@@ -169,9 +187,9 @@ export default function CaisseDecaissement() {
       )}
 
       <div className="kpi-grid" style={{ gridTemplateColumns: "repeat(3, 1fr)", marginBottom: "20px" }}>
-        <div className="kpi-card"><div className="kpi-label">Encaisse en caisse aujourd'hui</div><div className="kpi-value" style={{ color: "var(--ok)" }}>{fmt(journal.encaissements)} HTG</div></div>
-        <div className="kpi-card"><div className="kpi-label">Decaisse en caisse aujourd'hui</div><div className="kpi-value" style={{ color: "var(--err)" }}>{fmt(journal.decaissements)} HTG</div></div>
-        <div className="kpi-card"><div className="kpi-label">Solde du jour</div><div className="kpi-value" style={{ color: journal.solde < 0 ? "var(--err)" : "var(--navy)" }}>{fmt(journal.solde)} HTG</div></div>
+        <div className="kpi-card"><div className="kpi-label">Encaisse en caisse aujourd'hui</div><div className="kpi-value" style={{ color: "var(--ok)" }}>{journal.indisponible ? "—" : fmt(journal.encaissements)} HTG</div></div>
+        <div className="kpi-card"><div className="kpi-label">Decaisse en caisse aujourd'hui</div><div className="kpi-value" style={{ color: "var(--err)" }}>{journal.indisponible ? "—" : fmt(journal.decaissements)} HTG</div></div>
+        <div className="kpi-card"><div className="kpi-label">Solde du jour</div><div className="kpi-value" style={{ color: journal.solde < 0 ? "var(--err)" : "var(--navy)" }}>{journal.indisponible ? "—" : fmt(journal.solde)} HTG</div></div>
       </div>
 
       <div className="form-card" style={{ maxWidth: "560px", marginBottom: "24px" }}>
@@ -202,7 +220,7 @@ export default function CaisseDecaissement() {
 
         {montant && (
           <div style={{ background: "var(--bg-soft)", borderRadius: "10px", padding: "12px 14px", marginBottom: "16px", fontSize: "13px" }}>
-            <div className="receipt-line"><span>Solde du jour avant</span><strong>{fmt(journal.solde)} HTG</strong></div>
+            <div className="receipt-line"><span>Solde du jour avant</span><strong>{journal.indisponible ? "—" : fmt(journal.solde)} HTG</strong></div>
             <div className="receipt-line"><span>Decaissement</span><strong style={{ color: "var(--err)" }}>-{fmt(montantNum)} HTG</strong></div>
             <div className="receipt-line"><span>Solde du jour apres</span><strong style={{ color: soldeApres < 0 ? "var(--err)" : "var(--ok)" }}>{fmt(soldeApres)} HTG</strong></div>
           </div>

@@ -1,9 +1,12 @@
 ﻿import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireToutes, messageLecture } from "../lectureArgent.js";
+import BandeauLecture from "../BandeauLecture.jsx";
 
 export default function RevenusDepenses() {
   const { token } = useAuth();
+  const [erreurLecture, setErreurLecture] = useState("");
   const [debut, setDebut] = useState("");
   const [fin, setFin] = useState("");
   const [data, setData] = useState(null);
@@ -17,18 +20,18 @@ export default function RevenusDepenses() {
     setDebut(f(first)); setFin(f(last));
   }, []);
 
-  const load = async () => {
+  const loadBrut = async () => {
     if (!debut || !fin) return;
     setLoading(true);
     const supabase = getAuthedClient(token);
 
-    const { data: payments } = await supabase.from("payments").select("montant").eq("statut", "valide").gte("created_at", debut).lte("created_at", fin + "T23:59:59");
+    const payments = await lireToutes(supabase, "payments", "montant", (q) => q.eq("statut", "valide").gte("created_at", debut).lte("created_at", fin + "T23:59:59"));
     const fraisTotal = (payments || []).reduce((s, p) => s + Number(p.montant), 0);
 
-    const { data: sales } = await supabase.from("sales").select("montant_total").neq("statut", "annule").gte("date_emission", debut).lte("date_emission", fin);
+    const sales = await lireToutes(supabase, "sales", "montant_total", (q) => q.neq("statut", "annule").gte("date_emission", debut).lte("date_emission", fin));
     const ventesTotal = (sales || []).reduce((s, v) => s + Number(v.montant_total), 0);
 
-    const { data: expenses } = await supabase.from("expenses").select("categorie, montant").eq("statut", "approuve").gte("created_at", debut).lte("created_at", fin + "T23:59:59");
+    const expenses = await lireToutes(supabase, "expenses", "categorie, montant", (q) => q.eq("statut", "approuve").gte("created_at", debut).lte("created_at", fin + "T23:59:59"));
     const depMap = {};
     (expenses || []).forEach((e) => { depMap[e.categorie] = (depMap[e.categorie] || 0) + Number(e.montant); });
     const depParCat = Object.entries(depMap).map(([categorie, total]) => ({ categorie, total })).sort((a, b) => b.total - a.total);
@@ -42,6 +45,17 @@ export default function RevenusDepenses() {
 
     setData({ debut, fin, revenus, revenus_total: revenusTotal, depenses: depParCat, depenses_total: depensesTotal, balance: revenusTotal - depensesTotal });
     setLoading(false);
+  };
+  const load = async (...a) => {
+    try {
+      const r = await loadBrut(...a);
+      setErreurLecture("");
+      return r;
+    } catch (e) {
+      setErreurLecture(messageLecture(e));
+      setData(null); setLoading(false);
+      return undefined;
+    }
   };
 
   useEffect(() => { if (debut && fin) load(); }, [debut, fin]);
@@ -59,6 +73,7 @@ export default function RevenusDepenses() {
         <h1 className="page-title">Revenus &amp; Depenses</h1>
         <p className="page-subtitle">Synthese des revenus et depenses</p>
       </div>
+      <BandeauLecture erreur={erreurLecture} onRetry={load} />
 
       <div className="form-card" style={{ marginBottom: "22px" }}>
         <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "flex-end" }}>

@@ -2,6 +2,7 @@ import { TAG_HTML_INLINE } from "../pdfTag.js";
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireToutes, messageLecture } from "../lectureArgent.js";
 import { jsPDF } from "jspdf";
 import html2canvas from "html2canvas";
 import { waitForImages } from "../receiptTemplate.js";
@@ -53,9 +54,11 @@ export default function DepensesRapports({ onClose }) {
     setError("");
     try {
       const supabase = getAuthedClient(token);
-      let query = supabase.from("expenses").select("categorie, caisse_type, montant, created_at").in("statut", ["finalisee", "approuve"]);
-      if (caisse !== "toutes") query = query.eq("caisse_type", caisse);
-      const { data } = await query;
+      const data = await lireToutes(supabase, "expenses", "categorie, caisse_type, montant, created_at", (q) => {
+        let r = q.in("statut", ["finalisee", "approuve"]);
+        if (caisse !== "toutes") r = r.eq("caisse_type", caisse);
+        return r;
+      });
       const filtered = (data || []).filter((e) => inRange(e.created_at));
       const parCategorie = {};
       for (const r of filtered) {
@@ -69,7 +72,7 @@ export default function DepensesRapports({ onClose }) {
       const liste = Object.values(parCategorie).sort((a, b) => b.total - a.total);
       const totalGeneral = liste.reduce((a, c) => a + c.total, 0);
       setResume({ liste, totalGeneral });
-    } catch (e) { setError(e.message || "Erreur"); }
+    } catch (e) { setError(messageLecture(e)); setResume(null); }
   };
 
   const loadMouvement = async () => {
@@ -80,20 +83,20 @@ export default function DepensesRapports({ onClose }) {
       const mouvements = [];
 
       if (caisse === "grande") {
-        const { data: pays } = await supabase.from("payments").select("receipt_number, created_at, montant").eq("statut", "valide");
+        const pays = await lireToutes(supabase, "payments", "receipt_number, created_at, montant", (q) => q.eq("statut", "valide"));
         (pays || []).filter((r) => inRange(r.created_at)).forEach((r) => mouvements.push({ ref: r.receipt_number, heure: r.created_at, type: "Frais scolaires", entree: Number(r.montant), sortie: 0 }));
-        const { data: sales } = await supabase.from("sales").select("receipt_number, date_emission, montant_total").neq("statut", "annule");
+        const sales = await lireToutes(supabase, "sales", "receipt_number, date_emission, montant_total", (q) => q.neq("statut", "annule"));
         (sales || []).filter((r) => inRange(r.date_emission)).forEach((r) => mouvements.push({ ref: r.receipt_number, heure: r.date_emission, type: "Vente magasin", entree: Number(r.montant_total), sortie: 0 }));
-        const { data: miscs } = await supabase.from("misc_fee_payments").select("receipt_number, created_at, montant").eq("statut", "valide");
+        const miscs = await lireToutes(supabase, "misc_fee_payments", "receipt_number, created_at, montant", (q) => q.eq("statut", "valide"));
         (miscs || []).filter((r) => inRange(r.created_at)).forEach((r) => mouvements.push({ ref: r.receipt_number, heure: r.created_at, type: "Frais divers", entree: Number(r.montant), sortie: 0 }));
-        const { data: progs } = await supabase.from("program_payments").select("receipt_number, created_at, montant").eq("statut", "valide");
+        const progs = await lireToutes(supabase, "program_payments", "receipt_number, created_at, montant", (q) => q.eq("statut", "valide"));
         (progs || []).filter((r) => inRange(r.created_at)).forEach((r) => mouvements.push({ ref: r.receipt_number, heure: r.created_at, type: "Programme", entree: Number(r.montant), sortie: 0 }));
-        const { data: decs } = await supabase.from("caisse_decaissements").select("numero, created_at, montant, motif, date").eq("caisse_type", "grande").neq("statut", "annule");
+        const decs = await lireToutes(supabase, "caisse_decaissements", "numero, created_at, montant, motif, date", (q) => q.eq("caisse_type", "grande").neq("statut", "annule"));
         (decs || []).filter((r) => r.date >= range.debut && r.date <= range.fin).forEach((r) => mouvements.push({ ref: r.numero, heure: r.created_at, type: r.motif === "Transfert vers Petite Caisse" ? "Transfert vers Petite Caisse" : "Decaissement", entree: 0, sortie: Number(r.montant) }));
       } else {
-        const { data: decs } = await supabase.from("caisse_decaissements").select("numero, created_at, montant, motif, date").eq("caisse_type", "grande").eq("motif", "Transfert vers Petite Caisse").neq("statut", "annule");
+        const decs = await lireToutes(supabase, "caisse_decaissements", "numero, created_at, montant, motif, date", (q) => q.eq("caisse_type", "grande").eq("motif", "Transfert vers Petite Caisse").neq("statut", "annule"));
         (decs || []).filter((r) => r.date >= range.debut && r.date <= range.fin).forEach((r) => mouvements.push({ ref: r.numero, heure: r.created_at, type: "Alimentation recue", entree: Number(r.montant), sortie: 0 }));
-        const { data: exps } = await supabase.from("expenses").select("id, created_at, montant").eq("caisse_type", "petite").eq("statut", "approuve");
+        const exps = await lireToutes(supabase, "expenses", "id, created_at, montant", (q) => q.eq("caisse_type", "petite").eq("statut", "approuve"));
         (exps || []).filter((r) => inRange(r.created_at)).forEach((r) => mouvements.push({ ref: "DEP-" + r.id, heure: r.created_at, type: "Depense", entree: 0, sortie: Number(r.montant) }));
       }
 
@@ -103,7 +106,7 @@ export default function DepensesRapports({ onClose }) {
       const totalEntree = mouvements.reduce((a, m) => a + m.entree, 0);
       const totalSortie = mouvements.reduce((a, m) => a + m.sortie, 0);
       setMouvement({ mouvements, totalEntree, totalSortie, soldeFinal: running });
-    } catch (e) { setError(e.message || "Erreur"); }
+    } catch (e) { setError(messageLecture(e)); setMouvement(null); }
   };
 
   useEffect(() => {

@@ -1,6 +1,7 @@
 ﻿import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient, EDGE_FUNCTION_URL, SUPABASE_ANON_KEY } from "../supabaseClient.js";
+import { lireToutes, messageLecture } from "../lectureArgent.js";
 import PiecesJustificatives from "../components/PiecesJustificatives.jsx";
 
 import { genererEcritureTransfert } from "../accountingHelpers.js";
@@ -51,30 +52,42 @@ export default function ClotureCaisse() {
     return !!(perm && perm[action]);
   };
 
-  const computeSolde = async (type) => {
+  const computeSoldeBrut = async (type) => {
     const supabase = getAuthedClient(token);
+    const [p1, p2, p3, p4, decs, exps, tr, transfersOut, transfersIn] = await Promise.all([
+      type === "grande" ? lireToutes(supabase, "payments", "montant", (q) => q.eq("statut", "valide")) : [],
+      type === "grande" ? lireToutes(supabase, "sales", "montant_total", (q) => q.neq("statut", "annule")) : [],
+      type === "grande" ? lireToutes(supabase, "misc_fee_payments", "montant", (q) => q.eq("statut", "valide")) : [],
+      type === "grande" ? lireToutes(supabase, "program_payments", "montant", (q) => q.eq("statut", "valide")) : [],
+      lireToutes(supabase, "caisse_decaissements", "montant", (q) => q.eq("caisse_type", type).neq("statut", "annule")),
+      lireToutes(supabase, "expenses", "montant", (q) => q.eq("caisse_type", type).is("decaissement_id", null).in("statut", ["finalisee", "approuve"])),
+      type === "petite" ? lireToutes(supabase, "caisse_decaissements", "montant", (q) => q.eq("caisse_type", "grande").eq("motif", "Transfert vers Petite Caisse").neq("statut", "annule")) : [],
+      lireToutes(supabase, "transferts_internes", "montant", (q) => q.eq("source_type", type).eq("statut", "valide")),
+      lireToutes(supabase, "transferts_internes", "montant", (q) => q.eq("destination_type", type).eq("statut", "valide"))
+    ]);
     let encaissements = 0;
     if (type === "grande") {
-      const { data: p1 } = await supabase.from("payments").select("montant").eq("statut", "valide");
-      const { data: p2 } = await supabase.from("sales").select("montant_total").neq("statut", "annule");
-      const { data: p3 } = await supabase.from("misc_fee_payments").select("montant").eq("statut", "valide");
-      const { data: p4 } = await supabase.from("program_payments").select("montant").eq("statut", "valide");
       encaissements = (p1 || []).reduce((s, r) => s + Number(r.montant), 0) + (p2 || []).reduce((s, r) => s + Number(r.montant_total), 0) + (p3 || []).reduce((s, r) => s + Number(r.montant), 0) + (p4 || []).reduce((s, r) => s + Number(r.montant), 0);
     }
-    const { data: decs } = await supabase.from("caisse_decaissements").select("montant").eq("caisse_type", type).neq("statut", "annule");
     const decaissements = (decs || []).reduce((s, r) => s + Number(r.montant), 0);
-    const { data: exps } = await supabase.from("expenses").select("montant").eq("caisse_type", type).is("decaissement_id", null).in("statut", ["finalisee", "approuve"]);
     const depensesDirectes = (exps || []).reduce((s, r) => s + Number(r.montant), 0);
     let transfertsRecus = 0;
     if (type === "petite") {
-      const { data: tr } = await supabase.from("caisse_decaissements").select("montant").eq("caisse_type", "grande").eq("motif", "Transfert vers Petite Caisse").neq("statut", "annule");
       transfertsRecus = (tr || []).reduce((s, r) => s + Number(r.montant), 0);
     }
-    const { data: transfersOut } = await supabase.from("transferts_internes").select("montant").eq("source_type", type).eq("statut", "valide");
     const transfersOutTotal = (transfersOut || []).reduce((s, r) => s + Number(r.montant), 0);
-    const { data: transfersIn } = await supabase.from("transferts_internes").select("montant").eq("destination_type", type).eq("statut", "valide");
     const transfersInTotal = (transfersIn || []).reduce((s, r) => s + Number(r.montant), 0);
     return encaissements - decaissements - depensesDirectes + transfertsRecus - transfersOutTotal + transfersInTotal;
+  };
+  const computeSolde = async (...a) => {
+    try {
+      const r = await computeSoldeBrut(...a);
+      setError("");
+      return r;
+    } catch (e) {
+      setError(messageLecture(e));
+      return null;
+    }
   };
 
   const loadClotures = async () => {
@@ -110,6 +123,7 @@ export default function ClotureCaisse() {
   const submit = async () => {
     setError("");
     if (form.montant_physique === "") { setError("Entrez le montant compte physiquement"); return; }
+    if (theorique === null) { setError("Le solde theorique n'a pas pu etre calcule : la cloture ne peut pas etre enregistree. Fermez cette fenetre et reessayez."); return; }
     if (ecart !== 0 && !form.justification_ecart.trim()) { setError("Justifiez l'ecart constate"); return; }
     const montantRemis = Number(form.montant_remis) || 0;
     if (montantRemis > 0 && form.destination_type === "banque" && !form.compte_bancaire_uuid) { setError("Choisissez le compte bancaire destinataire"); return; }

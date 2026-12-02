@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireToutes } from "../lectureArgent.js";
 import { useYear } from "../YearContext.jsx";
 
 export default function Expenses() {
@@ -28,10 +29,11 @@ export default function Expenses() {
       setCategories(cats || []);
 
       if (year) {
-        let query = supabase.from("expenses").select("*").eq("academic_year_uuid", year.id).order("created_at", { ascending: false });
-        if (statut !== "tous") query = query.eq("statut", statut);
-        const { data: exps, error: e2 } = await query;
-        if (e2) throw e2;
+        const exps = await lireToutes(supabase, "expenses", "*", (q) => {
+          let r = q.eq("academic_year_uuid", year.id).order("created_at", { ascending: false });
+          if (statut !== "tous") r = r.eq("statut", statut);
+          return r;
+        });
         setExpenses(exps || []);
       } else {
         setExpenses([]);

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
+import { lireToutes, lireParLots, messageLecture } from "../lectureArgent.js";
+import BandeauLecture from "../BandeauLecture.jsx";
 import { useYear } from "../YearContext.jsx";
 import { useSettings } from "../SettingsContext.jsx";
 import { useDevice } from "../DeviceContext.jsx";
@@ -25,6 +27,8 @@ export default function Cashier() {
   const dCaisse = useDroit("cashier"), dFrais = useDroit("caisse_frais"), dVente = useDroit("caisse_vente"), dDivers = useDroit("misc_fees");
   const dDec = useDroit("caisse_decaissement"), dProg = useDroit("caisse_programmes"), dGlobal = useDroit("cashier_rapport_global");
   const voirOnglet = { frais: dFrais.voir, vente: dVente.voir, frais_divers: dDivers.voir, decaissement: dDec.voir, programme: dProg.voir, rapport: dCaisse.voir };
+  const [erreurStats, setErreurStats] = useState("");
+  const [erreurRapport, setErreurRapport] = useState("");
   const [tab, setTab] = useState("frais");
   useEffect(() => { if (!voirOnglet[tab]) { const premier = ["frais", "vente", "frais_divers", "decaissement", "programme", "rapport"].find((k) => voirOnglet[k]); if (premier) setTab(premier); } });
 
@@ -106,21 +110,31 @@ export default function Cashier() {
     return parFrais;
   };
 
-  const loadStats = async () => {
+  const loadStatsBrut = async () => {
     if (!currentYear || !token) return;
     const supabase = getAuthedClient(token);
     const today = new Date().toISOString().slice(0, 10);
     const monthPrefix = new Date().toISOString().slice(0, 7);
-    const { data: pays } = await supabase.from("payments").select("montant, created_at").eq("academic_year_uuid", currentYear.id).eq("statut", "valide");
+    const [pays, sales] = await Promise.all([
+      lireToutes(supabase, "payments", "montant, created_at", (q) => q.eq("academic_year_uuid", currentYear.id).eq("statut", "valide")),
+      lireToutes(supabase, "sales", "montant_total, date_emission, statut", (q) => q.eq("academic_year_uuid", currentYear.id).neq("statut", "annule"))
+    ]);
     const jour = (pays || []).filter((p) => (p.created_at || "").startsWith(today)).reduce((s, p) => s + Number(p.montant), 0);
     const mois = (pays || []).filter((p) => (p.created_at || "").startsWith(monthPrefix)).reduce((s, p) => s + Number(p.montant), 0);
     const nbJour = (pays || []).filter((p) => (p.created_at || "").startsWith(today)).length;
-    let ventesJour = 0;
-    try {
-      const { data: sales } = await supabase.from("sales").select("montant_total, date_emission, statut").eq("academic_year_uuid", currentYear.id).neq("statut", "annule");
-      ventesJour = (sales || []).filter((v) => (v.date_emission || "").startsWith(today)).reduce((s, v) => s + Number(v.montant_total), 0);
-    } catch (e) {}
+    const ventesJour = (sales || []).filter((v) => (v.date_emission || "").startsWith(today)).reduce((s, v) => s + Number(v.montant_total), 0);
     setStats({ encaisse_jour: jour, encaisse_mois: mois, nb_transactions_jour: nbJour, ventes_jour: ventesJour });
+  };
+  const loadStats = async (...a) => {
+    try {
+      const r = await loadStatsBrut(...a);
+      setErreurStats("");
+      return r;
+    } catch (e) {
+      setErreurStats(messageLecture(e));
+      setStats({ indisponible: true });
+      return undefined;
+    }
   };
 
   const loadRecent = async () => {
@@ -309,34 +323,38 @@ export default function Cashier() {
     return { debut, fin };
   };
 
-  const loadRapport = async (p, sc) => {
+  const loadRapportBrut = async (p, sc) => {
     const per = p || rapPeriode;
     const scope = dGlobal.voir ? (sc || rapScope) : "mine";
     const supabase = getAuthedClient(token);
     const { debut, fin } = getDateRange(per);
     const inRange = (d) => d && d.slice(0, 10) >= debut && d.slice(0, 10) <= fin;
 
-    const { data: allPays } = await supabase.from("payments").select("*").eq("statut", "valide");
+    const [allPays, allSales, allProgs, allMisc, allDecs] = await Promise.all([
+      lireToutes(supabase, "payments", "*", (q) => q.eq("statut", "valide")),
+      lireToutes(supabase, "sales", "*", (q) => q.neq("statut", "annule")),
+      lireToutes(supabase, "program_payments", "*", (q) => q.eq("statut", "valide")),
+      lireToutes(supabase, "misc_fee_payments", "*", (q) => q.eq("statut", "valide")),
+      lireToutes(supabase, "caisse_decaissements", "*", (q) => q.neq("statut", "annule"))
+    ]);
     let fraisL = (allPays || []).filter((x) => inRange(x.created_at));
     if (scope === "mine") fraisL = fraisL.filter((x) => x.nom_caissier === user.nom_complet);
     const studentIdsF = [...new Set(fraisL.map((f) => f.student_uuid))];
-    const { data: studsF } = studentIdsF.length ? await supabase.from("students").select("id, nom, prenom").in("id", studentIdsF) : { data: [] };
+    const studsF = await lireParLots(supabase, "students", "id, nom, prenom", "id", studentIdsF);
     fraisL = fraisL.map((f) => {
       const st = (studsF || []).find((x) => x.id === f.student_uuid);
       return { ...f, prenom: st ? st.prenom : "", nom: st ? st.nom : "" };
     });
 
-    const { data: allSales } = await supabase.from("sales").select("*").neq("statut", "annule");
     let ventesL = (allSales || []).filter((x) => inRange(x.date_emission));
     if (scope === "mine") ventesL = ventesL.filter((x) => x.nom_caissier === user.nom_complet);
 
-    const { data: allProgs } = await supabase.from("program_payments").select("*").eq("statut", "valide");
     let programmesL = (allProgs || []).filter((x) => inRange(x.created_at));
     if (scope === "mine") programmesL = programmesL.filter((x) => x.nom_caissier === user.nom_complet);
     const progIds = [...new Set(programmesL.map((x) => x.program_uuid))];
     const studentIdsP = [...new Set(programmesL.map((x) => x.student_uuid))];
-    const { data: progNames } = progIds.length ? await supabase.from("programs").select("id, nom").in("id", progIds) : { data: [] };
-    const { data: studsP } = studentIdsP.length ? await supabase.from("students").select("id, nom, prenom").in("id", studentIdsP) : { data: [] };
+    const progNames = await lireParLots(supabase, "programs", "id, nom", "id", progIds);
+    const studsP = await lireParLots(supabase, "students", "id, nom, prenom", "id", studentIdsP);
     programmesL = programmesL.map((x) => ({
       ...x,
       programme_nom: (progNames || []).find((y) => y.id === x.program_uuid)?.nom || "?",
@@ -344,13 +362,12 @@ export default function Cashier() {
       nom: (studsP || []).find((y) => y.id === x.student_uuid)?.nom || ""
     }));
 
-    const { data: allMisc } = await supabase.from("misc_fee_payments").select("*").eq("statut", "valide");
     let fraisDiversL = (allMisc || []).filter((x) => inRange(x.created_at));
     if (scope === "mine") fraisDiversL = fraisDiversL.filter((x) => x.nom_caissier === user.nom_complet);
     const studentIdsD = [...new Set(fraisDiversL.filter((x) => x.student_uuid).map((x) => x.student_uuid))];
     const customerIdsD = [...new Set(fraisDiversL.filter((x) => x.customer_uuid).map((x) => x.customer_uuid))];
-    const { data: studsD } = studentIdsD.length ? await supabase.from("students").select("id, nom, prenom").in("id", studentIdsD) : { data: [] };
-    const { data: custsD } = customerIdsD.length ? await supabase.from("customers").select("id, nom").in("id", customerIdsD) : { data: [] };
+    const studsD = await lireParLots(supabase, "students", "id, nom, prenom", "id", studentIdsD);
+    const custsD = await lireParLots(supabase, "customers", "id, nom", "id", customerIdsD);
     fraisDiversL = fraisDiversL.map((x) => ({
       ...x,
       prenom: x.student_uuid ? ((studsD || []).find((y) => y.id === x.student_uuid)?.prenom || "") : "",
@@ -358,12 +375,11 @@ export default function Cashier() {
       customer_nom: x.customer_uuid ? ((custsD || []).find((y) => y.id === x.customer_uuid)?.nom || "") : ""
     }));
 
-    const { data: allDecs } = await supabase.from("caisse_decaissements").select("*").neq("statut", "annule");
     let decaissementsL = (allDecs || []).filter((x) => x.date >= debut && x.date <= fin);
     if (scope === "mine") decaissementsL = decaissementsL.filter((x) => x.caissier === user.nom_complet);
 
     const studentIdsAsg = [...new Set(fraisL.map((f) => f.student_uuid))];
-    const { data: asgs } = studentIdsAsg.length ? await supabase.from("assignments").select("student_uuid, class_uuid, academic_year_uuid").in("student_uuid", studentIdsAsg) : { data: [] };
+    const asgs = await lireParLots(supabase, "assignments", "student_uuid, class_uuid, academic_year_uuid", "student_uuid", studentIdsAsg);
     const classIds = [...new Set((asgs || []).map((a) => a.class_uuid))];
     const { data: classesData } = classIds.length ? await supabase.from("classes").select("id, nom, section_uuid").in("id", classIds) : { data: [] };
     const sectionIds = [...new Set((classesData || []).map((c) => c.section_uuid))];
@@ -405,36 +421,57 @@ export default function Cashier() {
       par_classe: parClasse, par_section: parSection
     });
   };
+  const loadRapport = async (...a) => {
+    try {
+      const r = await loadRapportBrut(...a);
+      setErreurRapport("");
+      return r;
+    } catch (e) {
+      setErreurRapport(messageLecture(e));
+      setRapport(null);
+      return undefined;
+    }
+  };
 
-  const openEntityReport = async (type, id) => {
+  const openEntityReportBrut = async (type, id) => {
     const supabase = getAuthedClient(token);
     const { debut, fin } = getDateRange(rapPeriode);
-    const { data: allPays } = await supabase.from("payments").select("*").eq("statut", "valide");
+    const allPays = await lireToutes(supabase, "payments", "*", (q) => q.eq("statut", "valide"));
     const inRange = (d) => d && d.slice(0, 10) >= debut && d.slice(0, 10) <= fin;
     let entityNom = "";
     let studentIds = [];
     if (type === "classe") {
       const { data: cls } = await supabase.from("classes").select("nom").eq("id", id).maybeSingle();
       entityNom = cls ? cls.nom : "";
-      const { data: asgs } = await supabase.from("assignments").select("student_uuid").eq("class_uuid", id);
+      const asgs = await lireToutes(supabase, "assignments", "student_uuid", (q) => q.eq("class_uuid", id));
       studentIds = (asgs || []).map((a) => a.student_uuid);
     } else {
       const { data: sec } = await supabase.from("sections").select("nom").eq("id", id).maybeSingle();
       entityNom = sec ? sec.nom : "";
       const { data: clsList } = await supabase.from("classes").select("id").eq("section_uuid", id);
       const clsIds = (clsList || []).map((c) => c.id);
-      const { data: asgs } = clsIds.length ? await supabase.from("assignments").select("student_uuid").in("class_uuid", clsIds) : { data: [] };
+      const asgs = await lireParLots(supabase, "assignments", "student_uuid", "class_uuid", clsIds);
       studentIds = (asgs || []).map((a) => a.student_uuid);
     }
     const transactions = (allPays || []).filter((p) => studentIds.includes(p.student_uuid) && inRange(p.created_at));
     const stIds = [...new Set(transactions.map((t) => t.student_uuid))];
-    const { data: studs } = stIds.length ? await supabase.from("students").select("id, matricule, nom, prenom").in("id", stIds) : { data: [] };
+    const studs = await lireParLots(supabase, "students", "id, matricule, nom, prenom", "id", stIds);
     const withNames = transactions.map((t) => {
       const st = (studs || []).find((s) => s.id === t.student_uuid);
       return { ...t, matricule: st ? st.matricule : "", nom: st ? st.nom : "", prenom: st ? st.prenom : "" };
     });
     const total = withNames.reduce((s, t) => s + Number(t.montant), 0);
     setCrData({ entity_nom: entityNom, periode: { debut, fin }, transactions: withNames, total });
+  };
+  const openEntityReport = async (...a) => {
+    try {
+      const r = await openEntityReportBrut(...a);
+      setErreurRapport("");
+      return r;
+    } catch (e) {
+      setErreurRapport(messageLecture(e));
+      return undefined;
+    }
   };
 
   const printEntityReport = () => {
@@ -600,13 +637,14 @@ export default function Cashier() {
         <h1 className="page-title">Caisse</h1>
         <p className="page-subtitle">Annee {currentYear.nom}</p>
       </div>
+      <BandeauLecture erreur={erreurStats} onRetry={loadStats} />
 
       {dCaisse.voir && (
       <div className="kpi-grid" style={{ gridTemplateColumns: "repeat(4, 1fr)", marginBottom: "24px" }}>
-        <div className="kpi-card"><div className="kpi-label">Encaisse aujourd'hui</div><div className="kpi-value" style={{ color: "var(--ok)", fontSize: "24px" }}>{fmt(stats.encaisse_jour || 0)} HTG</div></div>
-        <div className="kpi-card"><div className="kpi-label">Encaisse ce mois</div><div className="kpi-value" style={{ color: "var(--accent-light)", fontSize: "24px" }}>{fmt(stats.encaisse_mois || 0)} HTG</div></div>
-        <div className="kpi-card"><div className="kpi-label">Transactions du jour</div><div className="kpi-value">{stats.nb_transactions_jour || 0}</div></div>
-        <div className="kpi-card"><div className="kpi-label">Ventes magasin (jour)</div><div className="kpi-value" style={{ color: "var(--gold)", fontSize: "24px" }}>{fmt(stats.ventes_jour || 0)} HTG</div></div>
+        <div className="kpi-card"><div className="kpi-label">Encaisse aujourd'hui</div><div className="kpi-value" style={{ color: "var(--ok)", fontSize: "24px" }}>{stats.indisponible ? "—" : fmt(stats.encaisse_jour || 0)} HTG</div></div>
+        <div className="kpi-card"><div className="kpi-label">Encaisse ce mois</div><div className="kpi-value" style={{ color: "var(--accent-light)", fontSize: "24px" }}>{stats.indisponible ? "—" : fmt(stats.encaisse_mois || 0)} HTG</div></div>
+        <div className="kpi-card"><div className="kpi-label">Transactions du jour</div><div className="kpi-value">{stats.indisponible ? "—" : (stats.nb_transactions_jour || 0)}</div></div>
+        <div className="kpi-card"><div className="kpi-label">Ventes magasin (jour)</div><div className="kpi-value" style={{ color: "var(--gold)", fontSize: "24px" }}>{stats.indisponible ? "—" : fmt(stats.ventes_jour || 0)} HTG</div></div>
       </div>
       )}
 
@@ -749,6 +787,7 @@ export default function Cashier() {
 
       {tab === "rapport" && voirOnglet.rapport && (
         <div>
+          <BandeauLecture erreur={erreurRapport} onRetry={() => loadRapport()} />
           <div style={{ display: "flex", gap: "10px", marginBottom: "18px", alignItems: "center", justifyContent: "space-between" }}>
             <div style={{ display: "flex", gap: "10px" }}>
               {["jour", "mois"].map((p) => (
