@@ -4,11 +4,21 @@ import { getAuthedClient } from "../supabaseClient.js";
 import { useYear } from "../YearContext.jsx";
 import { useSettings } from "../SettingsContext.jsx";
 import { getSalutation, getMotivation, getPeriodEmoji } from "../smartMessages.js";
+import { usePermissions } from "../PermissionsContext.jsx";
+import { peutOuvrir } from "../permissionsCatalog.js";
+import PageSuspense from "../PageSuspense.jsx";
+import { pageLazy } from "../pageLazy.js";
+
+// Resultats scolaires : charge a part (calculs lourds), seulement pour les roles qui peuvent ouvrir Notes & Evaluations
+const ResultatsScolaires = pageLazy(() => import("../ResultatsScolaires.jsx"));
 
 export default function DashboardPedagogie() {
   const { token, user } = useAuth();
   const { currentYear } = useYear();
   const { settings } = useSettings();
+  const { can } = usePermissions();
+  const voirResultats = !can || peutOuvrir(can, "notes", "pedagogie");
+  const voirEnseignants = !can || peutOuvrir(can, "matieres", "pedagogie");
   const etab = (settings && settings.nom_etablissement) || "Établissement";
   const [d, setD] = useState(null);
 
@@ -93,6 +103,8 @@ export default function DashboardPedagogie() {
           </div>
         </>
       )}
+
+      {currentYear && voirResultats && <PageSuspense cle="resultats-scolaires"><ResultatsScolaires voirEnseignants={voirEnseignants} /></PageSuspense>}
     </div>
   );
 }
