@@ -15,6 +15,7 @@ import PageSuspense from "./PageSuspense.jsx";
 
 // Chaque page est telechargee seulement quand on l'ouvre (voir pageLazy.js)
 const Dashboard = pageLazy(() => import("./pages/Dashboard.jsx"));
+const TableauBordAvance = pageLazy(() => import("./pages/TableauBordAvance.jsx"));
 const Sales = pageLazy(() => import("./pages/Sales.jsx"));
 const Students = pageLazy(() => import("./pages/Students.jsx"));
 const Inscriptions = pageLazy(() => import("./pages/Inscriptions.jsx"));
@@ -69,6 +70,7 @@ const AccesSpeciaux = pageLazy(() => import("./pages/AccesSpeciaux.jsx"));
 
 // Page a ouvrir pour chaque identifiant de menu : sert a precharger la page pendant que les droits se chargent
 const PAGE_PAR_ID = {
+  "dashboard_avance": TableauBordAvance,
   "disc_carnets": DisciplineCarnets,
   "disc_suivi": DisciplineSuivi,
   "disc_saisie": DisciplineSaisie,
@@ -161,6 +163,7 @@ export default function App() {
     <Layout current={page} onNavigate={setPage}>
       <PageSuspense cle={pageAffichee}>
       {pageAffichee === "dashboard" && (espace === "discipline" ? <DisciplineDashboard onNavigate={setPage} /> : espace === "pedagogie" ? <DashboardPedagogie /> : <Dashboard />)}
+      {pageAffichee === "dashboard_avance" && <TableauBordAvance onNavigate={setPage} />}
       {pageAffichee === "disc_carnets" && <DisciplineCarnets />}
       {pageAffichee === "disc_suivi" && <DisciplineSuivi />}
       {pageAffichee === "disc_saisie" && <DisciplineSaisie />}

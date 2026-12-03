@@ -12,7 +12,8 @@ export const CATALOGUE = [
   { id: "tableaux", titre: "Tableaux de bord", modules: [
     { cle: "dashboard_finance", nom: "Tableau de bord Finance", aide: "Revenus, depenses, caisse du jour : chiffres de l'argent.", a: { voir: "Voir" }, nouveau: true },
     { cle: "dashboard_pedagogie", nom: "Tableau de bord Pedagogie", aide: "Effectifs, inscriptions, classes.", a: { voir: "Voir" }, nouveau: true },
-    { cle: "dashboard_discipline", nom: "Tableau de bord Discipline", aide: "Incidents, carnets, parents a prevenir.", a: { voir: "Voir" }, nouveau: true }
+    { cle: "dashboard_discipline", nom: "Tableau de bord Discipline", aide: "Incidents, carnets, parents a prevenir.", a: { voir: "Voir" }, nouveau: true },
+    { cle: "dashboard_avance_finance", nom: "Tableau de bord avance Finance", aide: "Page a part, a cote du tableau de bord Finance : taches a faire, argent encaisse, reste a recevoir par classe, depenses du mois. Chaque carte \"A faire\" n'apparait que si le role peut ouvrir la page concernee.", a: { voir: "Voir" }, nouveau: true }
   ] },
   { id: "scolarite", titre: "Scolarite", modules: [
     { cle: "inscriptions", nom: "Inscription", a: { voir: "Voir", creer: "Nouveau candidat", modifier: "Decider apres l'examen" } },
@@ -124,8 +125,12 @@ export const MODULE_PAR_CLE = Object.fromEntries(CATALOGUE.flatMap((s) => s.modu
 // Cle de droit de l'element de menu `id` (le tableau de bord depend de l'espace affiche).
 export function cleDePage(id, espace) {
   if (id === "dashboard") return "dashboard_" + (espace || "finance");
+  if (id === "dashboard_avance") return "dashboard_avance_" + (espace || "finance");
   return id;
 }
+
+// Espaces qui ont deja leur tableau de bord avance (les autres suivent : le menu n'y montre pas encore l'entree)
+export const ESPACES_DASHBOARD_AVANCE = ["finance"];
 
 // Pages a onglets : la page s'ouvre des qu'un de ses droits est accorde (chaque onglet reste protege par son propre droit).
 export const CLES_DE_PAGE = {
@@ -142,6 +147,7 @@ export const CLES_DE_PAGE = {
 
 // Le role peut-il ouvrir la page `id` ? `can` vient de usePermissions().
 export function peutOuvrir(can, id, espace) {
+  if (id === "dashboard_avance" && !ESPACES_DASHBOARD_AVANCE.includes(espace || "finance")) return false;
   return (CLES_DE_PAGE[id] || [cleDePage(id, espace)]).some((cle) => can(cle, "voir"));
 }
 

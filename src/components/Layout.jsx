@@ -31,7 +31,8 @@ function YearSelector() {
 
 const MENU = [
   { section: "Principal", items: [
-    { id: "dashboard", label: "Tableau de bord" }
+    { id: "dashboard", label: "Tableau de bord" },
+    { id: "dashboard_avance", label: "Tableau de bord avancé" }
   ]},
   { section: "Scolarite", items: [
     { id: "inscriptions", label: "Inscription" },

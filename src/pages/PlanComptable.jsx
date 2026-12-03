@@ -6,6 +6,7 @@ import { useYear } from "../YearContext.jsx";
 import { Fenetre, PiedStandard, useEnvoi, MessageEnvoi, BarreListe, EtatVide } from "../pedagogie/Fenetre.jsx";
 import { lireToutes, trierComptes } from "../comptesOutils.js";
 import { construireDossiers, rechercherComptes, TYPE_LABELS, nomEleve } from "../comptesVue.js";
+import { lireCibleClasse, effacerCibleClasse } from "../cibleClasse.js";
 import { trierClasses } from "../ordreClasses.js";
 import CompteDetail from "../components/CompteDetail.jsx";
 import ClasseComptes from "../components/ClasseComptes.jsx";
@@ -27,6 +28,7 @@ export default function PlanComptable() {
   const [limites, setLimites] = useState({});
   const [detail, setDetail] = useState(null);        // { compte, eleve }
   const [dossierCle, setDossierCle] = useState("");
+  const cibleClasse = useRef(lireCibleClasse());   // classe demandee par le tableau de bord : son dossier s'ouvre des que la liste est chargee
   const [formOuvert, setFormOuvert] = useState(false);
   const [form, setForm] = useState({ numero: "", nom: "", type: "actif", compte_parent_uuid: "", description: "" });
   const [parentForm, setParentForm] = useState(null);
@@ -98,6 +100,12 @@ export default function PlanComptable() {
 
   const motRecherche = recherche.trim();
   const resultats = useMemo(() => (motRecherche ? rechercherComptes({ comptes, compteDeEleve, classeNomDe, terme: motRecherche, max: 100 }) : null), [motRecherche, comptes, compteDeEleve, classeNomDe]);
+
+  useEffect(() => {
+    if (chargement || !cibleClasse.current) return;
+    const classId = cibleClasse.current; cibleClasse.current = null; effacerCibleClasse();
+    for (const liste of dossiersDe.values()) for (const d of liste) if (d.classId === classId) { setDossierCle(d.cle); return; }
+  }, [chargement, dossiersDe]);
 
   const dossierOuvert = useMemo(() => {
     if (!dossierCle) return null;
