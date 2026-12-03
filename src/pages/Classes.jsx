@@ -8,6 +8,8 @@ import StudentProfile from "../components/StudentProfile.jsx";
 import RetraitAssignation from "../components/RetraitAssignation.jsx";
 import CopierStructure from "../components/CopierStructure.jsx";
 import FraisEleves from "../components/FraisEleves.jsx";
+import ModifierFrais from "../components/ModifierFrais.jsx";
+import { fraisEnDesaccord } from "../regularisationFactures.js";
 import { chargerEffectifs, libelleEffectif } from "../effectifsStructure.js";
 import { planFacturationClasse, facturerElevesManquants } from "../accountingHelpers.js";
 import { useVerrou } from "../verrouEnvoi.js";
@@ -110,6 +112,10 @@ const changerModeEleves = (m) => { setModeEleves(m); try { localStorage.setItem(
   const [feeAmount, setFeeAmount] = useState("");
   const [feeCur, setFeeCur] = useState("HTG");
   const [feeDate, setFeeDate] = useState("");
+  const [modifFrais, setModifFrais] = useState(null);   // { frais, miseEnAccord } : fenetre « Modifier le frais »
+  const [desaccords, setDesaccords] = useState({});     // { [fraisId]: nombre de factures qui ne correspondent plus au frais }
+  const [infoFrais, setInfoFrais] = useState("");
+  const [erreurFrais, setErreurFrais] = useState("");
   // Facturation des eleves deja places (frais configures apres leur placement)
   const [planFrais, setPlanFrais] = useState(null);
   const [confirmerFact, setConfirmerFact] = useState(false);
@@ -179,6 +185,12 @@ const { data: assigns } = await qa;
     const { data, error: e } = await supabase.from("class_fees").select("*").eq("class_uuid", cls.id).order("created_at");
     if (e) { setError(e.message); return; }
     setFees(data || []);
+    majDesaccords(data || []);
+  };
+  // Factures qui ne correspondent plus au frais (nom, montant, echeance) : jamais bloquant, la liste des frais s'affiche toujours
+  const majDesaccords = async (liste) => {
+    if (!dFrais.modifier || !year || liste.length === 0) { setDesaccords({}); return; }
+    try { setDesaccords(await fraisEnDesaccord(getAuthedClient(token), liste)); } catch (e) { setDesaccords({}); }
   };
 
   useEffect(() => {
@@ -292,7 +304,7 @@ if (!e && premiereSalle && nouvelleSalle) {
       setPlanFrais(await planFacturationClasse(supabase, { classUuid: cls.id, academicYearId: year.id }));
     } catch (e) { setPlanFrais({ erreur: (e && e.message) || "lecture impossible" }); }
   };
-  const openFees = async (c, e) => { e.stopPropagation(); setFraisVoir(null); setShowFees(c); setResFact(null); setConfirmerFact(false); setPlanFrais(null); await loadFees(c); chargerPlanFrais(c); };
+  const openFees = async (c, e) => { e.stopPropagation(); setFraisVoir(null); setModifFrais(null); setInfoFrais(""); setErreurFrais(""); setDesaccords({}); setShowFees(c); setResFact(null); setConfirmerFact(false); setPlanFrais(null); await loadFees(c); chargerPlanFrais(c); };
   const addFee = garderFrais(async () => {
     if (!dFrais.creer || !feeName) return;
     const supabase = getAuthedClient(token);
@@ -321,10 +333,17 @@ if (!e && premiereSalle && nouvelleSalle) {
     setProgFact(null); setConfirmerFact(false);
     chargerPlanFrais(showFees);
   });
-  const updateFeeDate = async (feeId, date) => {
+  const updateFeeDate = async (fee, date) => {
     if (!dFrais.modifier) return;
+    const nouvelle = date || null;
+    if (nouvelle === (fee.date_echeance || null)) return;   // le champ a seulement perdu le focus : rien n'a change
     const supabase = getAuthedClient(token);
-    await supabase.from("class_fees").update({ date_echeance: date, modified_by: user.username }).eq("id", feeId);
+    setInfoFrais(""); setErreurFrais("");
+    const { error: e1 } = await supabase.from("class_fees").update({ date_echeance: nouvelle, modified_by: user.username }).eq("id", fee.id);
+    if (e1) { setErreurFrais("L'échéance n'a pas été enregistrée (" + e1.message + ")."); loadFees(showFees); return; }
+    // les factures deja emises prennent aussi la nouvelle echeance (avant, seul le frais changeait)
+    const { error: e2 } = await supabase.from("client_factures").update({ date_echeance: nouvelle, modified_by: user.username }).eq("class_fee_uuid", fee.id).neq("statut", "annulee");
+    if (e2) setErreurFrais("Échéance du frais enregistrée, mais pas celle des factures déjà émises (" + e2.message + "). Utilisez « Mettre en accord ».");
     loadFees(showFees);
   };
 
@@ -527,7 +546,7 @@ if (!e && premiereSalle && nouvelleSalle) {
       )}
 
       {showFees && (
-        <div className="modal-overlay" onClick={() => { if (!fraisVoir) setShowFees(null); }}>
+        <div className="modal-overlay" onClick={() => { if (!fraisVoir && !modifFrais) setShowFees(null); }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header"><h3>Frais - {showFees.nom}</h3><button className="modal-close" onClick={() => setShowFees(null)}>x</button></div>
             {dFrais.creer && (
@@ -541,18 +560,22 @@ if (!e && premiereSalle && nouvelleSalle) {
               <button className="btn-primary" onClick={addFee} disabled={envoiFrais}>{envoiFrais ? "Ajout..." : "Ajouter"}</button>
             </div>
             )}
+            {infoFrais && <p style={{ fontSize: "13px", color: "var(--ok)", margin: "10px 0 0" }} data-testid="fr-info">{infoFrais}</p>}
+            {erreurFrais && <p style={{ fontSize: "13px", color: "var(--err)", margin: "10px 0 0" }} data-testid="fr-erreur">{erreurFrais}</p>}
             <table className="data-table" style={{ marginTop: "14px" }}>
               <thead><tr><th>Frais</th><th>Montant</th><th>Echeance</th><th></th></tr></thead>
               <tbody>
                 {fees.length === 0 && <tr><td colSpan="4" className="table-empty">Aucun frais defini.</td></tr>}
                 {fees.map((f) => (
                   <tr key={f.id} onClick={() => setFraisVoir(f)} style={{ cursor: "pointer" }} title="Voir les élèves et leurs transactions pour ce frais">
-                    <td><strong>{f.nom}</strong><span className="wf-petit" style={{ color: "var(--accent)" }}>Voir les élèves ›</span></td>
+                    <td><strong>{f.nom}</strong><span className="wf-petit" style={{ color: "var(--accent)" }}>Voir les élèves ›</span>{dFrais.modifier && desaccords[f.id] > 0 && <span className="wf-etiquette" data-testid="fr-desaccord" title="Les factures déjà émises ne correspondent plus à ce frais">{desaccords[f.id] + " facture(s) à mettre en accord"}</span>}</td>
                     <td>{fmt(f.montant)} {f.monnaie}</td>
-                    <td onClick={(e) => e.stopPropagation()}><input type="date" defaultValue={f.date_echeance || ""} disabled={!dFrais.modifier} onBlur={(e) => updateFeeDate(f.id, e.target.value)} style={{ padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", fontSize: "12px" }} /></td>
+                    <td onClick={(e) => e.stopPropagation()}><input type="date" defaultValue={f.date_echeance || ""} disabled={!dFrais.modifier} onBlur={(e) => updateFeeDate(f, e.target.value)} style={{ padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", fontSize: "12px" }} /></td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="table-actions">
                         {f.statut === "suspendu" ? <span className="badge badge-gray">Suspendu</span> : null}
+                        {dFrais.modifier && desaccords[f.id] > 0 && <button className="btn-sm btn-gold" data-testid="fr-accord" onClick={(e) => { e.stopPropagation(); setModifFrais({ frais: f, miseEnAccord: true }); }}>Mettre en accord</button>}
+                        {dFrais.modifier && <button className="btn-sm btn-blue" data-testid="fr-modifier" onClick={(e) => { e.stopPropagation(); setModifFrais({ frais: f, miseEnAccord: false }); }}>Modifier</button>}
                         {dFrais.annuler && <button className="btn-sm btn-red" onClick={(e) => { e.stopPropagation(); requestDelFee(f); }}>Suppr.</button>}
                         {(dFrais.modifier || accesFrais) && (f.statut === "actif"
                           ? <button className="btn-sm btn-gold" onClick={(e) => { e.stopPropagation(); requestSuspend(f); }}>Suspendre</button>
@@ -609,6 +632,21 @@ if (!e && premiereSalle && nouvelleSalle) {
             )}
           </div>
         </div>
+      )}
+
+      {modifFrais && showFees && year && (
+        <ModifierFrais
+          key={modifFrais.frais.id + (modifFrais.miseEnAccord ? "-accord" : "")}
+          frais={modifFrais.frais} classe={showFees} annee={year} token={token} utilisateur={{ username: user.username, id: user.id }}
+          miseEnAccord={modifFrais.miseEnAccord}
+          verifierMotDePasse={(mdp) => verifyCredentials(user.username, mdp)}
+          fermer={() => { setModifFrais(null); loadFees(showFees); chargerPlanFrais(showFees); }}
+          termine={(res, modifs) => {
+            setModifFrais(null); setErreurFrais(""); setResFact(null);
+            setInfoFrais(res.factures > 0 ? "Frais enregistré : " + res.factures + " facture(s) mise(s) à jour, " + res.ecritures + " écriture(s) de correction au grand livre." : modifFrais.miseEnAccord ? "Les factures de ce frais sont déjà en accord." : "Frais enregistré.");
+            loadFees(showFees); chargerPlanFrais(showFees);
+          }}
+        />
       )}
 
       {fraisVoir && showFees && fraisVoir.class_uuid === showFees.id && (
