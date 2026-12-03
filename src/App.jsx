@@ -162,7 +162,7 @@ export default function App() {
   return (
     <Layout current={page} onNavigate={setPage}>
       <PageSuspense cle={pageAffichee}>
-      {pageAffichee === "dashboard" && (espace === "discipline" ? <DisciplineDashboard onNavigate={setPage} /> : espace === "pedagogie" ? <DashboardPedagogie /> : <Dashboard />)}
+      {pageAffichee === "dashboard" && (espace === "discipline" ? <DisciplineDashboard onNavigate={setPage} /> : espace === "pedagogie" ? <DashboardPedagogie onNavigate={setPage} /> : <Dashboard />)}
       {pageAffichee === "dashboard_avance" && <TableauBordAvance onNavigate={setPage} />}
       {pageAffichee === "disc_carnets" && <DisciplineCarnets />}
       {pageAffichee === "disc_suivi" && <DisciplineSuivi />}
