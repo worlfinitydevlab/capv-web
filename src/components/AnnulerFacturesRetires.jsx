@@ -117,7 +117,10 @@ export default function AnnulerFacturesRetires({ annee, token, utilisateur, veri
       {liste !== null && !erreurLecture && !resume && (
         <>
           {eleves.length === 0 ? (
-            <p className="wf-texte" data-testid="af-vide">Aucun élève retiré n'a de facture à annuler cette année : tous les élèves facturés ont une place dans une classe.</p>
+            <p className="wf-texte" data-testid="af-vide">
+              {"Aucun élève retiré n'a de facture à annuler en " + (annee && annee.nom ? annee.nom : "cette année") + " : tous les élèves facturés ont une place dans une classe. "}
+              Pour une autre année (par exemple celle où des élèves ont quitté l'école), choisissez-la dans le sélecteur d'année en haut de la page, puis rouvrez cette fenêtre.
+            </p>
           ) : (
             <>
               <p className="wf-texte">
