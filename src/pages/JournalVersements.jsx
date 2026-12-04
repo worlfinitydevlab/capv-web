@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
-import { lireParLots, messageLecture } from "../lectureArgent.js";
+import { lireToutes, lireParLots, messageLecture } from "../lectureArgent.js";
+import { COLONNES_FACTURES_FRAIS, payeParEleveEtFrais, payeDe } from "../paiementsFrais.js";
 import { useYear } from "../YearContext.jsx";
 import StudentProfile from "../components/StudentProfile.jsx";
 
@@ -65,7 +66,7 @@ export default function JournalVersements() {
     const init = async () => {
       if (!year) { setSections([]); return; }
       const supabase = getAuthedClient(token);
-      const { data: secs } = await supabase.from("sections").select("*").eq("academic_year_uuid", year.id).order("nom");
+      const { data: secs } = await supabase.from("sections").select("*").eq("academic_year_uuid", year.id).is("deleted_at", null).order("nom");
       setSections(secs || []);
     };
     init();
@@ -75,7 +76,7 @@ export default function JournalVersements() {
     if (!selSection) { setClasses([]); setSelClass(""); return; }
     const load = async () => {
       const supabase = getAuthedClient(token);
-      const { data: cls } = await supabase.from("classes").select("*").eq("section_uuid", selSection).order("nom");
+      const { data: cls } = await supabase.from("classes").select("*").eq("section_uuid", selSection).is("deleted_at", null).order("nom");
       setClasses(cls || []);
     };
     load();
@@ -94,7 +95,7 @@ export default function JournalVersements() {
         const { data: fees, error: e1 } = await supabase.from("class_fees").select("id, nom, montant, monnaie").eq("class_uuid", selClass).order("created_at");
         if (e1) throw e1;
 
-        const { data: asg, error: e2 } = await supabase.from("assignments").select("student_uuid").eq("class_uuid", selClass).eq("academic_year_uuid", year.id);
+        const { data: asg, error: e2 } = await supabase.from("assignments").select("student_uuid").eq("class_uuid", selClass).eq("academic_year_uuid", year.id).is("deleted_at", null);
         if (e2) throw e2;
         const studentUuids = asg.map((a) => a.student_uuid);
 
@@ -104,9 +105,12 @@ export default function JournalVersements() {
           return;
         }
 
-        const students = await lireParLots(supabase, "students", "id, matricule, nom, prenom", "id", studentUuids);
+        const students = await lireParLots(supabase, "students", "id, matricule, nom, prenom", "id", studentUuids, (q) => q.is("deleted_at", null));
         const reds = await lireParLots(supabase, "reductions", "*", "student_uuid", studentUuids, (q) => q.eq("statut", "active"));
-        const pays = await lireParLots(supabase, "payments", "student_uuid, fee_uuid, montant", "student_uuid", studentUuids, (q) => q.eq("academic_year_uuid", year.id).eq("statut", "valide"));
+        const pays = await lireParLots(supabase, "payments", "student_uuid, fee_uuid, facture_uuid, montant", "student_uuid", studentUuids, (q) => q.eq("academic_year_uuid", year.id).eq("statut", "valide"));
+        // Les paiements de la Caisse sont lies a la FACTURE (facture_uuid), les anciens au frais (fee_uuid) : meme regle partout (paiementsFrais.js)
+        const facs = fees.length ? await lireToutes(supabase, "client_factures", COLONNES_FACTURES_FRAIS, (q) => q.in("class_fee_uuid", fees.map((f) => f.id)).eq("academic_year_uuid", year.id).neq("statut", "annulee")) : [];
+        const totauxPayes = payeParEleveEtFrais(pays, facs);
 
         const eleves = students.map((st) => {
           const stReds = reds.filter((r) => r.student_uuid === st.id && (r.academic_year_uuid === null || r.academic_year_uuid === year.id));
@@ -118,7 +122,7 @@ export default function JournalVersements() {
           for (const f of fees) {
             const redFrais = parFrais[f.id] || 0;
             const montantNet = Math.max(0, f.montant - redFrais);
-            const paye = pays.filter((p) => p.student_uuid === st.id && p.fee_uuid === f.id).reduce((s, p) => s + Number(p.montant), 0);
+            const paye = payeDe(totauxPayes, st.id, f.id);
             paiements[f.id] = paye;
             prixScolarite += montantNet;
             totalPaye += Math.min(paye, montantNet);

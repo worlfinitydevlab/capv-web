@@ -3,6 +3,7 @@ import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
 import { lireToutes, messageLecture } from "../lectureArgent.js";
 import BandeauLecture from "../BandeauLecture.jsx";
+import { COLONNES_FACTURES_FRAIS, payeParEleveEtFrais, payeDe } from "../paiementsFrais.js";
 import { useYear } from "../YearContext.jsx";
 import { useSettings } from "../SettingsContext.jsx";
 import { getSalutation, getMotivation, getPeriodEmoji } from "../smartMessages.js";
@@ -73,15 +74,18 @@ export default function Dashboard() {
     let debiteurs = 0, totalCreances = 0;
     if (assigns && assigns.length > 0) {
       const classIds = [...new Set(assigns.map((a) => a.class_uuid))];
-      const [fees, pays] = await Promise.all([
+      const [fees, pays, facs] = await Promise.all([
         lireToutes(supabase, "class_fees", "*", (q) => q.in("class_uuid", classIds)),
-        lireToutes(supabase, "payments", "student_uuid, fee_uuid, montant", (q) => q.eq("academic_year_uuid", yearId).eq("statut", "valide"))
+        lireToutes(supabase, "payments", "student_uuid, fee_uuid, facture_uuid, montant", (q) => q.eq("academic_year_uuid", yearId).eq("statut", "valide")),
+        lireToutes(supabase, "client_factures", COLONNES_FACTURES_FRAIS, (q) => q.eq("academic_year_uuid", yearId).neq("statut", "annulee"))
       ]);
+      // Les paiements de la Caisse sont lies a la FACTURE (facture_uuid), les anciens au frais (fee_uuid) : meme regle partout (paiementsFrais.js)
+      const totauxPayes = payeParEleveEtFrais(pays || [], facs || []);
       const dette = new Set();
       for (const a of assigns) {
         const feesClasse = (fees || []).filter((f) => f.class_uuid === a.class_uuid);
         for (const f of feesClasse) {
-          const paye = (pays || []).filter((p) => p.student_uuid === a.student_uuid && p.fee_uuid === f.id).reduce((s, p) => s + Number(p.montant), 0);
+          const paye = payeDe(totauxPayes, a.student_uuid, f.id);
           const solde = Number(f.montant) - paye;
           if (solde > 0) { dette.add(a.student_uuid); totalCreances += solde; }
         }

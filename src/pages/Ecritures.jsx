@@ -3,8 +3,10 @@ import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
 import { useDroit } from "../PermissionsContext.jsx";
 import { lireToutes, trierComptes, sansAccentMin } from "../comptesOutils.js";
+import { messageLecture } from "../lectureArgent.js";
+import BandeauLecture from "../BandeauLecture.jsx";
 import { useYear } from "../YearContext.jsx";
-import { construireDossiers, lireDonneesRegroupement, structurerGroupes } from "../comptesVue.js";
+import { construireDossiers, lireDonneesRegroupement, structurerGroupes, lireParLots } from "../comptesVue.js";
 import { GroupeBalance } from "../components/GroupeClients.jsx";
 
 export default function Ecritures() {
@@ -15,6 +17,8 @@ export default function Ecritures() {
   const dEcr = useDroit("ecritures");
   const [tab, setTab] = useState("ecritures");
   const [ecritures, setEcritures] = useState([]);
+  const [chargementEcr, setChargementEcr] = useState(true);
+  const [erreurEcr, setErreurEcr] = useState("");
   const [comptes, setComptes] = useState([]);
   const [error, setError] = useState("");
 
@@ -33,14 +37,33 @@ export default function Ecritures() {
 
   const loadEcritures = async () => {
     if (!token) return;
-    const supabase = getAuthedClient(token);
-    const { data: ecs } = await supabase.from("ecritures_comptables").select("*").order("created_at", { ascending: false }).limit(200);
-    const withLignes = [];
-    for (const e of (ecs || [])) {
-      const { data: ls } = await supabase.from("lignes_ecriture").select("*, comptes_comptables(numero, nom)").eq("ecriture_uuid", e.id);
-      withLignes.push({ ...e, lignes: (ls || []).map((l) => ({ ...l, compte_numero: l.comptes_comptables ? l.comptes_comptables.numero : "", compte_nom: l.comptes_comptables ? l.comptes_comptables.nom : "" })) });
+    setChargementEcr(true); setErreurEcr("");
+    try {
+      const supabase = getAuthedClient(token);
+      // Les 200 plus recentes. Si le tri sur created_at est refuse, tri sur la date de l'ecriture (colonne toujours presente).
+      let r = await supabase.from("ecritures_comptables").select("*").order("created_at", { ascending: false }).limit(200);
+      if (r.error) r = await supabase.from("ecritures_comptables").select("*").order("date_ecriture", { ascending: false }).limit(200);
+      if (r.error) throw r.error;
+      const ecs = r.data || [];
+      // Les lignes de toutes les ecritures en quelques lectures (avant : une requete par ecriture, l'une apres l'autre),
+      // le numero et le nom du compte sont retrouves par l'identifiant du compte
+      const [lignes, comptesTous] = await Promise.all([
+        lireParLots(supabase, "lignes_ecriture", "*", "ecriture_uuid", ecs.map((e) => e.id)),
+        ecs.length ? lireToutes(supabase, "comptes_comptables", "id, numero, nom") : Promise.resolve([])
+      ]);
+      const compteParId = new Map((comptesTous || []).map((c) => [c.id, c]));
+      const parEcriture = new Map();
+      for (const l of lignes) {
+        const c = compteParId.get(l.compte_uuid);
+        const ligne = { ...l, compte_numero: c ? c.numero : "", compte_nom: c ? c.nom : "" };
+        if (!parEcriture.has(l.ecriture_uuid)) parEcriture.set(l.ecriture_uuid, []);
+        parEcriture.get(l.ecriture_uuid).push(ligne);
+      }
+      setEcritures(ecs.map((e) => ({ ...e, lignes: parEcriture.get(e.id) || [] })));
+    } catch (e) {
+      setErreurEcr(messageLecture(e));
     }
-    setEcritures(withLignes);
+    setChargementEcr(false);
   };
   const loadComptes = async () => {
     if (!token) return;
@@ -174,12 +197,15 @@ export default function Ecritures() {
 
       {error && !modalOpen && <div className="login-error" style={{ margin: "16px 0" }}>{error}</div>}
 
+      {tab === "ecritures" && erreurEcr && <BandeauLecture erreur={erreurEcr} onRetry={loadEcritures} />}
+
       {tab === "ecritures" && (
         <div className="table-card">
           <table className="data-table">
             <thead><tr><th>Reference</th><th>Date</th><th>Description</th><th>Origine</th><th>Lignes</th></tr></thead>
             <tbody>
-              {ecritures.length === 0 && <tr><td colSpan="5" className="table-empty">Aucune ecriture.</td></tr>}
+              {chargementEcr && ecritures.length === 0 && <tr><td colSpan="5" className="table-empty">Chargement...</td></tr>}
+              {!chargementEcr && !erreurEcr && ecritures.length === 0 && <tr><td colSpan="5" className="table-empty">Aucune ecriture.</td></tr>}
               {ecritures.map((e) => (
                 <tr key={e.id}>
                   <td>{e.reference || "-"}</td>

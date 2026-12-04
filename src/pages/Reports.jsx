@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useAuth } from "../AuthContext.jsx";
 import { getAuthedClient } from "../supabaseClient.js";
 import { lireToutes } from "../lectureArgent.js";
+import { COLONNES_FACTURES_FRAIS, payeParEleveEtFrais, payeDe } from "../paiementsFrais.js";
 import { exportExcel, exportPDF } from "../exportUtils.js";
 import { useYear } from "../YearContext.jsx";
 
@@ -112,12 +113,15 @@ export default function Reports() {
     const supabase = getAuthedClient(token);
     if (!year) return { columns: [], rows: [] };
 
-    const assign = await lireToutes(supabase, "assignments", "student_uuid, class_uuid", (q) => q.eq("academic_year_uuid", year.id));
+    const assign = await lireToutes(supabase, "assignments", "student_uuid, class_uuid", (q) => q.eq("academic_year_uuid", year.id).is("deleted_at", null));
     const { data: classes } = await supabase.from("classes").select("id, nom");
     const fees = await lireToutes(supabase, "class_fees", "id, class_uuid, nom, montant, monnaie");
     const students = await lireToutes(supabase, "students", "id, matricule, nom, prenom");
     const reds = await lireToutes(supabase, "reductions", "*", (q) => q.eq("statut", "active"));
-    const pays = await lireToutes(supabase, "payments", "student_uuid, fee_uuid, montant", (q) => q.eq("academic_year_uuid", year.id).eq("statut", "valide"));
+    const pays = await lireToutes(supabase, "payments", "student_uuid, fee_uuid, facture_uuid, montant", (q) => q.eq("academic_year_uuid", year.id).eq("statut", "valide"));
+    // Les paiements de la Caisse sont lies a la FACTURE (facture_uuid), les anciens au frais (fee_uuid) : meme regle partout (paiementsFrais.js)
+    const facs = await lireToutes(supabase, "client_factures", COLONNES_FACTURES_FRAIS, (q) => q.eq("academic_year_uuid", year.id).neq("statut", "annulee"));
+    const totauxPayes = payeParEleveEtFrais(pays || [], facs || []);
 
     const classMap = Object.fromEntries((classes || []).map((c) => [c.id, c.nom]));
     const studentMap = Object.fromEntries((students || []).map((s) => [s.id, s]));
@@ -134,7 +138,7 @@ export default function Reports() {
       for (const f of classFees) {
         const red = parFrais[f.id] || 0;
         const net = Math.max(0, f.montant - red);
-        const paye = (pays || []).filter((p) => p.student_uuid === a.student_uuid && p.fee_uuid === f.id).reduce((s, p) => s + Number(p.montant), 0);
+        const paye = payeDe(totauxPayes, a.student_uuid, f.id);
         prixScolarite += net;
         totalPaye += Math.min(paye, net);
       }

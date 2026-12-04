@@ -10,6 +10,7 @@ import CopierStructure from "../components/CopierStructure.jsx";
 import FraisEleves from "../components/FraisEleves.jsx";
 import ModifierFrais from "../components/ModifierFrais.jsx";
 import { fraisEnDesaccord } from "../regularisationFactures.js";
+import { compterPaiementsDuFrais } from "../paiementsFrais.js";
 import { chargerEffectifs, libelleEffectif } from "../effectifsStructure.js";
 import { planFacturationClasse, facturerElevesManquants } from "../accountingHelpers.js";
 import { useVerrou } from "../verrouEnvoi.js";
@@ -355,8 +356,8 @@ if (!e && premiereSalle && nouvelleSalle) {
       const check = await verifyCredentials(user.username, feePassword);
       if (!check.ok) { setFeeError(check.error); return; }
       const supabase = getAuthedClient(token);
-      const { count } = await supabase.from("payments").select("id", { count: "exact", head: true }).eq("fee_uuid", feeAction.fee.id);
-      if (count > 0) { setFeeAction({ ...feeAction, mode: "has_payments" }); return; }
+      const nbPaiements = await compterPaiementsDuFrais(supabase, feeAction.fee.id);
+      if (nbPaiements > 0) { setFeeAction({ ...feeAction, mode: "has_payments" }); return; }
       await supabase.from("class_fees").delete().eq("id", feeAction.fee.id);
       setFeeAction(null); loadFees(showFees);
     } catch (e) { setFeeError(e.message || "Erreur"); }

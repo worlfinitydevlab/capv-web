@@ -4,6 +4,8 @@ import { getAuthedClient } from "../supabaseClient.js";
 import { useYear } from "../YearContext.jsx";
 import { BlocsProfil } from "./StudentProfileExtras.jsx";
 import { typeIdentifiant } from "../identifiantEleve.js";
+import { payeParEleveEtFrais, payeDe } from "../paiementsFrais.js";
+import { messageLecture } from "../lectureArgent.js";
 
 const TYPES_RED = {
   bourse_complete: "Bourse 100%", demi_bourse: "Demi-bourse 50%",
@@ -56,18 +58,20 @@ export default function StudentProfile({ studentId, onClose }) {
   const { token } = useAuth();
   const { currentYear: year } = useYear();
   const [data, setData] = useState(null);
+  const [erreur, setErreur] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!studentId || !year) return;
     setLoading(true);
+    setErreur("");
     const load = async () => {
       try {
         const supabase = getAuthedClient(token);
 
         const { data: s } = await supabase.from("students").select("*").eq("id", studentId).single();
 
-        const { data: asg } = await supabase.from("assignments").select("*").eq("student_uuid", studentId).eq("academic_year_uuid", year.id).maybeSingle();
+        const { data: asg } = await supabase.from("assignments").select("*").eq("student_uuid", studentId).eq("academic_year_uuid", year.id).is("deleted_at", null).maybeSingle();
 
         let section = null, classe = null, salle = null, fees = [], reductions = [], totalDu = 0, totalPaye = 0, totalReduction = 0, restant = 0;
         let statut = "Non assigne";
@@ -82,19 +86,26 @@ export default function StudentProfile({ studentId, onClose }) {
           const { data: room } = await supabase.from("rooms").select("*").eq("id", asg.room_uuid).maybeSingle();
           salle = room ? room.nom : null;
 
-          const { data: classFees } = await supabase.from("class_fees").select("*").eq("class_uuid", asg.class_uuid);
-          const { data: reds } = await supabase.from("reductions").select("*").eq("student_uuid", studentId).eq("statut", "active");
+          const { data: classFees, error: eFrais } = await supabase.from("class_fees").select("*").eq("class_uuid", asg.class_uuid);
+          if (eFrais) throw eFrais;
+          const { data: reds, error: eRed } = await supabase.from("reductions").select("*").eq("student_uuid", studentId).eq("statut", "active");
+          if (eRed) throw eRed;
           const activeReds = (reds || []).filter((r) => r.academic_year_uuid === null || r.academic_year_uuid === year.id);
           reductions = activeReds;
 
-          const { data: pays } = await supabase.from("payments").select("*").eq("student_uuid", studentId).eq("academic_year_uuid", year.id).eq("statut", "valide");
+          const { data: pays, error: ePay } = await supabase.from("payments").select("*").eq("student_uuid", studentId).eq("academic_year_uuid", year.id).eq("statut", "valide");
+          if (ePay) throw ePay;
+          // Les paiements de la Caisse sont lies a la FACTURE (facture_uuid), les anciens au frais (fee_uuid) : meme regle partout (paiementsFrais.js)
+          const { data: facs, error: eFac } = await supabase.from("client_factures").select("id, student_uuid, class_fee_uuid, statut").eq("student_uuid", studentId).eq("academic_year_uuid", year.id).neq("statut", "annulee");
+          if (eFac) throw eFac;
+          const totauxPayes = payeParEleveEtFrais(pays || [], facs || []);
 
           const parFrais = calculerReductions(activeReds, classFees || []);
           const today = new Date().toISOString().slice(0, 10);
           fees = (classFees || []).map((f) => {
             const reduction = parFrais[f.id] || 0;
             const montantNet = Math.max(0, f.montant - reduction);
-            const paye = (pays || []).filter((p) => p.fee_uuid === f.id).reduce((sum, p) => sum + Number(p.montant), 0);
+            const paye = payeDe(totauxPayes, studentId, f.id);
             const rest = Math.max(0, montantNet - paye);
             totalDu += montantNet; totalPaye += Math.min(paye, montantNet); totalReduction += reduction;
             return { nom: f.nom, montant: f.montant, monnaie: f.monnaie, reduction, paye: Math.min(paye, montantNet), restant: rest, date_echeance: f.date_echeance };
@@ -117,6 +128,8 @@ export default function StudentProfile({ studentId, onClose }) {
         });
       } catch (e) {
         console.error(e);
+        setData(null);
+        setErreur(messageLecture(e));
       }
       setLoading(false);
     };
@@ -129,6 +142,15 @@ export default function StudentProfile({ studentId, onClose }) {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ width: "600px", textAlign: "center", padding: "40px" }}>
         Chargement...
+      </div>
+    </div>
+  );
+
+  if (erreur) return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ width: "520px", textAlign: "center", padding: "32px" }}>
+        <p style={{ color: "#991b1b", margin: "0 0 16px" }}>{erreur}</p>
+        <button className="btn-gray-cancel btn-sm" onClick={onClose}>Fermer</button>
       </div>
     </div>
   );

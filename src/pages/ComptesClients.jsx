@@ -54,14 +54,14 @@ export default function ComptesClients() {
   const loadSections = async () => {
     if (!year) return;
     const supabase = getAuthedClient(token);
-    const { data } = await supabase.from("sections").select("*").eq("academic_year_uuid", year.id);
+    const { data } = await supabase.from("sections").select("*").eq("academic_year_uuid", year.id).is("deleted_at", null);
     setSections(data || []);
   };
   const onSectionChange = async (sectionId) => {
     setSelSection(sectionId); setSelClass(""); setClasses([]);
     if (sectionId) {
       const supabase = getAuthedClient(token);
-      const { data } = await supabase.from("classes").select("*").eq("section_uuid", sectionId).order("nom");
+      const { data } = await supabase.from("classes").select("*").eq("section_uuid", sectionId).is("deleted_at", null).order("nom");
       setClasses(data || []);
     }
   };
@@ -70,7 +70,7 @@ export default function ComptesClients() {
     if (!year) return;
     setLoading(true);
     const supabase = getAuthedClient(token);
-    const asgs = await lireToutes(supabase, "assignments", "student_uuid, class_uuid", (q) => { q = q.eq("academic_year_uuid", year.id); return selClass ? q.eq("class_uuid", selClass) : q; });
+    const asgs = await lireToutes(supabase, "assignments", "student_uuid, class_uuid", (q) => { q = q.eq("academic_year_uuid", year.id).is("deleted_at", null); return selClass ? q.eq("class_uuid", selClass) : q; });
     let studentIds = (asgs || []).map((a) => a.student_uuid);
     const asgByStudent = Object.fromEntries((asgs || []).map((a) => [a.student_uuid, a.class_uuid]));
 
