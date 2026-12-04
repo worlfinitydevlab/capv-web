@@ -35,6 +35,7 @@ const Notes = pageLazy(() => import("./pages/Notes.jsx"));
 const SaisieNotes = pageLazy(() => import("./pages/SaisieNotes.jsx"));
 const RegleAcademiques = pageLazy(() => import("./pages/RegleAcademiques.jsx"));
 const DocumentsImprimables = pageLazy(() => import("./pages/DocumentsImprimables.jsx"));
+const MoyennesIntervalle = pageLazy(() => import("./pages/MoyennesIntervalle.jsx"));
 const SujetsExamens = pageLazy(() => import("./pages/SujetsExamens.jsx"));
 const Reductions = pageLazy(() => import("./pages/Reductions.jsx"));
 const JournalVersements = pageLazy(() => import("./pages/JournalVersements.jsx"));
@@ -84,6 +85,7 @@ const PAGE_PAR_ID = {
   "saisie-notes": SaisieNotes,
   "regles-academiques": RegleAcademiques,
   "documents-imprimables": DocumentsImprimables,
+  "moyennes-intervalle": MoyennesIntervalle,
   "sujets_examens": SujetsExamens,
   "students": Students,
   "assignments": Assignments,
@@ -177,6 +179,7 @@ export default function App() {
       {pageAffichee === "saisie-notes" && <SaisieNotes />}
       {pageAffichee === "regles-academiques" && <RegleAcademiques />}
       {pageAffichee === "documents-imprimables" && <DocumentsImprimables />}
+      {pageAffichee === "moyennes-intervalle" && <MoyennesIntervalle />}
       {pageAffichee === "sujets_examens" && <SujetsExamens />}
       {pageAffichee === "students" && <Students />}
       {pageAffichee === "assignments" && <Assignments />}

@@ -57,6 +57,7 @@ const MENU = [
     { id: "notes", label: "Notes & Evaluations" },
     { id: "regles-academiques", label: "Regles academiques" },
     { id: "documents-imprimables", label: "Documents imprimables" },
+    { id: "moyennes-intervalle", label: "Moyennes par intervalle" },
     { id: "sujets_examens", label: "Sujets d'examens" }
   ]},
   { section: "Finances", items: [
