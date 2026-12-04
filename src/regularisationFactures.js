@@ -262,7 +262,7 @@ export async function fraisEnDesaccord(supabase, fraisListe) {
 // ------------------------------------------------------------------------------------------------ application (ecrit)
 // Passe une ecriture a deux lignes (debit / credit). Comme genererEcritureAutomatique, mais si les lignes ne peuvent pas etre enregistrees,
 // l'en-tete de l'ecriture est retire : on ne laisse jamais une ecriture sans lignes dans le grand livre.
-async function passerEcriture(supabase, { date_ecriture, description, origine_type, origine_id, debit, credit, montant, user_uuid, nom_utilisateur }) {
+export async function passerEcriture(supabase, { date_ecriture, description, origine_type, origine_id, debit, credit, montant, user_uuid, nom_utilisateur }) {
   const { data: ecriture, error: e1 } = await supabase.from("ecritures_comptables").insert({
     date_ecriture, description, origine_type, origine_id, user_uuid: user_uuid || null, nom_utilisateur: nom_utilisateur || null, modified_by: nom_utilisateur || null
   }).select().single();

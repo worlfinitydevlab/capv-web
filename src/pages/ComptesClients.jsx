@@ -5,6 +5,7 @@ import { lireToutes, lireParLots, messageLecture } from "../lectureArgent.js";
 import BandeauLecture from "../BandeauLecture.jsx";
 import { useYear } from "../YearContext.jsx";
 import { genererEcritureAutomatique, getCompteComptableByNumero } from "../accountingHelpers.js";
+import AnnulerFacturesRetires from "../components/AnnulerFacturesRetires.jsx";
 
 const STATUT_BADGE = {
   impayee: { t: "Impayee", c: "badge-gray" },
@@ -136,6 +137,15 @@ export default function ComptesClients() {
   const [reconnError, setReconnError] = useState("");
   const [reconnResult, setReconnResult] = useState(null);
   const [reconnBusy, setReconnBusy] = useState(false);
+  // Annulation des factures des eleves retires : meme confirmation que la reconnaissance des revenus (mot de passe + droit « Paiements et rapprochements »)
+  const [annulOuvert, setAnnulOuvert] = useState(false);
+  const [infoAnnul, setInfoAnnul] = useState("");
+  const verifierConfirmationAnnulation = async (identifiant, mdp) => {
+    const v = await verifyCredentials(identifiant, mdp);
+    if (!v.ok) return v;
+    const permis = await checkUserPerm(getAuthedClient(token), identifiant, "po_decaissement", "peut_modifier");
+    return permis ? { ok: true } : { ok: false, error: "Ce compte n'a pas la permission requise" };
+  };
 
   const openReconnModal = () => { setReconnDateLimite(new Date().toISOString().slice(0, 10)); setReconnCreds({ username: "", password: "" }); setReconnError(""); setReconnResult(null); setReconnModalOpen(true); };
   const submitReconnaissance = async () => {
@@ -180,8 +190,12 @@ export default function ComptesClients() {
           <h1 className="page-title">Comptes Clients</h1>
           <p className="page-subtitle">{eleves.length} eleve(s)</p>
         </div>
-        <button className="btn-sm btn-gold" onClick={openReconnModal}>Reconnaitre les revenus echus</button>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <button className="btn-sm btn-gray-cancel" onClick={() => { setInfoAnnul(""); setAnnulOuvert(true); }} data-testid="cc-retires">Élèves retirés : annuler les factures</button>
+          <button className="btn-sm btn-gold" onClick={openReconnModal}>Reconnaitre les revenus echus</button>
+        </div>
       </div>
+      {infoAnnul && <div className="form-card" style={{ marginBottom: "14px", background: "#dcfce7" }} data-testid="cc-info-annulation"><strong>{infoAnnul}</strong></div>}
 
       <div className="kpi-grid" style={{ gridTemplateColumns: "repeat(2, 1fr)" }}>
         <div className="kpi-card"><div className="kpi-label">Total des creances</div><div className="kpi-value" style={{ color: "var(--err)" }}>{fmt(eleves.reduce((a, e) => a + e.solde, 0))} HTG</div></div>
@@ -290,6 +304,14 @@ export default function ComptesClients() {
             </div>
           </div>
         </div>
+      )}
+
+      {annulOuvert && (
+        <AnnulerFacturesRetires
+          annee={year} token={token} utilisateur={user} verifierConfirmation={verifierConfirmationAnnulation}
+          termine={(res) => { setAnnulOuvert(false); setInfoAnnul(res.factures + " facture(s) annulée(s), " + res.ecritures + " écriture(s) contre-passée(s) au grand livre."); }}
+          fermer={() => setAnnulOuvert(false)}
+        />
       )}
     </div>
   );
